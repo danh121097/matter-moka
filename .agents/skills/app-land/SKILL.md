@@ -1,22 +1,18 @@
 ---
 name: app-land
-description: The person runs /app-land to put a finished branch on the local base branch as one commit, checked and rebased. Pushes to GitHub only when they add the word push.
+description: Prepare a checked topic branch for a squash PR into main. Push only on request. Opening and merging the PR each need permission.
 disable-model-invocation: true
 argument-hint: "[slug] [push]"
 ---
 
 # Land
 
-`<base>` is the base branch of [AGENTS.md](../../../AGENTS.md#git). Typing this is the permission for the commit and for moving local `<base>`. It is a permission to push only with the word `push`.
+Follow [GitHub Flow](../../../docs/workflow.md#github-flow). Running this skill permits a local commit on the topic branch. `push` permits publishing that branch. Use any explicit permission already given to open or merge the PR. Never push to `main` or bypass protection.
 
-1. In the branch's worktree, stop and name the reason when: there are uncommitted changes, `notes.md` has an open item, or the code changed after `Verified: <sha>` (or after the run that found nothing for the person).
-2. Find the checkout that is on `<base>`: `git worktree list`. It may be the main checkout, a worktree, or none; below it is `<base checkout>`. `git -C <base checkout> status --short` shows uncommitted changes to tracked files: another session may be working there, and moving `<base>` changes files under it. Name them, ask whether to go on, and end your turn.
-3. `git fetch origin`. There is no `origin/<base>` yet: go on. Only `origin/<base>` moved: bring local `<base>` up to it first, by step 7. Both moved: stop and ask which to keep.
-4. Squash: `git reset --soft "$(git merge-base <base> HEAD)"`, commit, and check that `git diff ORIG_HEAD HEAD` is empty. Then `git rebase <base>`. Settle conflicts by keeping what both sides meant; a conflict that would change a rule in the docs is asked.
-5. Message: the global format. The body says what changes for the person in one to three lines, then why it was built this way when that is not obvious.
-6. `./scripts/check.sh`. Red: fix the cause and amend, two rounds at most, then stop.
-7. Move `<base>` forward only, never by force:
-   - Checked out somewhere: `git -C <base checkout> merge --ff-only <branch>`. Git refuses when uncommitted files there would be overwritten. Then stop, name the files, and leave them alone.
-   - Not checked out anywhere: `git fetch . <branch>:<base>`.
-8. With `push`: `git push origin <base>`. Refused: say so and stop.
-9. Once `<base>` holds the commit, leave the worktree and [remove](../app-worktree/SKILL.md#remove) it and its branch. Keep `plans/<slug>/`. Report the commit, what to try, and whether it was pushed.
+1. Work in the topic worktree. Check the branch, base, remote and `git status --short`. Stop for uncommitted work, unresolved items in the notes or changes since verification. Identify the project remote and the contributor's writable remote. In a fork these are usually `upstream` and `origin`.
+2. Fetch the project remote and check the topic against its `main`. If needed, rebase an unpublished branch. Preserve published history and ask before resolving any conflict that changes agreed behaviour. Review the resulting diff again if it changed.
+3. Record the topic head SHA and run the [contributor checks](../../../CONTRIBUTING.md#a-pull-request) on a clean worktree. If a check fails, fix its cause, commit the repair, review the new diff and repeat this step. Allow at most two repair rounds. Stop on unresolved failures. The tested SHA is valid only while HEAD stays unchanged and the worktree stays clean.
+4. With push permission, publish only that verified topic branch using `git push -u <writable-remote> <topic>`. Never force a push. Otherwise report the local branch, checks and proposed PR title.
+5. When authorized, open or reuse a PR into the project's `main` from that exact branch. Use the [commit format](../../../AGENTS.md#git) for the title and the [PR template](../../../.github/pull_request_template.md) for the body. Report the link.
+6. Merge only with permission, the same tested head SHA, all required checks passing and review conversations resolved. Use squash merge with a head SHA guard. If the head changed, review and test the new changes first.
+7. Verify the merged PR and its squash commit on the project's `main`. Fetch again and fast-forward a clean local `main` from the project remote. Leave a dirty or divergent checkout untouched. Follow [worktree cleanup](../app-worktree/SKILL.md#remove) after verifying the transfer. Keep `plans/<slug>/` and report any work left.

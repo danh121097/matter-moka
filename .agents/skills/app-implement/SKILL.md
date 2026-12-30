@@ -12,7 +12,7 @@ argument-hint: "[slug, tickets or a small change]"
 1. Find the work: the open tickets of `plans/<slug>/`, or the change in the argument. A change with no ticket is built only when the docs already decide its result; otherwise send it to `/app-grill` and stop. It gets its own branch and [worktree](../app-worktree/SKILL.md).
 2. Read `AGENTS.md`, the tickets, the docs they name, and the rules skills for the code you will write.
 3. Ask every open question now, in one message, and end your turn. Nothing to ask: say so in one line and go on.
-4. Bring the branch up to date: `git rebase <base>`, the base branch of [AGENTS.md](../../../AGENTS.md#git). Open `plans/<slug>/notes.md` with the branch, the base commit, and the sections `Done`, `I decided`, `Questions`, `Try by hand`.
+4. Use the fetched project base from [app-worktree](../app-worktree/SKILL.md#create). Rebase an unpublished topic onto that remote-tracking branch if needed. Preserve published history. Open `plans/<slug>/notes.md` with the branch, the base commit, and the sections `Done`, `I decided`, `Questions`, `Try by hand`.
 
 ## 2. Build
 

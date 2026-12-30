@@ -1,5 +1,5 @@
 interface:
   display_name: "Land"
-  short_description: "Put the branch on the base branch as one commit"
+  short_description: "Prepare a topic branch for a squash PR to main"
 policy:
   allow_implicit_invocation: false

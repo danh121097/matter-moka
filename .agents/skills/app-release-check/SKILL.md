@@ -9,8 +9,8 @@ argument-hint: "[version]"
 
 Follow [docs/releasing.md](../../../docs/releasing.md); this adds the order and the stops.
 
-1. On the base branch, with nothing uncommitted. Find the commit that last changed `VERSION` and read every commit after it.
+1. Start from a clean, current `main`. Read every change since the last published version tag. For a first release, review the full history.
 2. Say in plain words what changes for the person, and warn about: a change of the signing identity or bundle ID (macOS takes it for another app and asks for permissions again), a migration of the message database that an older version cannot read, a new permission.
 3. Run `./scripts/check.sh`.
 4. List what to try by hand, newest risk first, always with: still signed in, a message sent and received, a draft kept through quit and reopen.
-5. Ask for a yes on the version. Then change `VERSION`, the version in `rust/Cargo.toml` and `CHANGELOG.md`, build with `./scripts/build_dmg.sh`, and give the path of the DMG. Never install, publish or push it.
+5. Confirm the version with the person. If preparation is needed, use a release branch and follow [the version steps](../../../docs/releasing.md#a-version). A local test DMG from that branch is for review only. Build the distribution DMG from the exact merged release commit and report its path. This check does not authorize installing, pushing or publishing anything.

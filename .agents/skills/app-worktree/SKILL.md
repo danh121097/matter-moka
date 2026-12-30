@@ -9,8 +9,10 @@ description: Use when creating, landing or removing a git worktree in this repo,
 
 ## Create
 
+Fetch the project remote (`origin` for a project clone, usually `upstream` for a fork). Use its freshly fetched `main` as `<project-remote>/main`. Leave any local-only commits on the local branch.
+
 ```bash
-git -C <main> worktree add .claude/worktrees/<slug> -b claude/<slug> <base>            # a feature
+git -C <main> worktree add --no-track -b claude/<slug> .claude/worktrees/<slug> <project-remote>/main
 git -C <main> worktree add .claude/worktrees/<slug>-t<n> -b claude/<slug>-t<n> <sha>   # a ticket, from the feature's head
 ```
 
@@ -28,10 +30,10 @@ A feature goes onto `<base>` only by [app-land](../app-land/SKILL.md).
 
 ## Remove
 
-Only what you created, and only once its commits are on the branch above.
+Only clean up work you created. For a ticket, verify that the parent branch contains its commits. For a squash PR, confirm that the merged head matches the local topic tip, that the squash commit is on the project’s `main` and that it includes all the reviewed changes. A squash gives the change a new commit ID. Leave unmerged or uncertain work in place.
 
 1. `git -C <path> status --short --ignored`. Git deletes ignored files without asking, so anything there besides `.build` is looked at first and moved to the main checkout when it is worth keeping.
 2. `git worktree remove <path>`.
-3. `git -C <checkout of the branch above> branch -d <branch>`. Run elsewhere it compares with the wrong branch and refuses. That branch is checked out nowhere: leave the old one and say so.
+3. From the parent checkout, run `git branch -d <branch>` before removing the remote topic branch. After a squash, Git can check against the topic's own upstream while it still exists. Delete a remote topic branch only with permission and only while it still points to the reviewed commit.
 
-Never force either: a refusal means there is work in it. Report it.
+Never force removal. If Git refuses, leave the branch in place and report it.

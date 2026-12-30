@@ -10,7 +10,7 @@ One folder each, read by Codex here and by Claude Code through `.claude/skills`.
 | [app-spec](./app-spec/SKILL.md) | workflow | Person | Cuts the docs into tickets |
 | [app-implement](./app-implement/SKILL.md) | workflow | Person | Builds, checks and reviews a branch alone |
 | [app-verify](./app-verify/SKILL.md) | workflow | Person | Settles what needs the person |
-| [app-land](./app-land/SKILL.md) | workflow | Person | One commit on the base branch |
+| [app-land](./app-land/SKILL.md) | workflow | Person | Prepares a topic branch for a squash PR into `main` |
 | [app-ship](./app-ship/SKILL.md) | workflow | Person | Spec to land in one run |
 | [app-orchestrate](./app-orchestrate/SKILL.md) | process | Agent | Splits work between builders and brings it back |
 | [app-build-ticket](./app-build-ticket/SKILL.md) | process | Agent | Builds one ticket |

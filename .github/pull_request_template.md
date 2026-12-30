@@ -8,8 +8,8 @@
 
 ## Before you send it
 
-- [ ] It goes to `develop` and does one thing
-- [ ] `./scripts/check.sh` passes
+- [ ] It targets `main`, covers one change and has a conventional title with an emoji
+- [ ] I listed the checks I ran and their results above
 - [ ] A bug fix has a test that fails without it
 - [ ] The doc that described the old behaviour is changed
 - [ ] No messages, names, tokens or server addresses, in code or in pictures

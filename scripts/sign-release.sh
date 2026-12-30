@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Sign a freshly built image only after checking the app that will be installed.
 set -euo pipefail
-if [[ $# -ne 2 || ! -f "$1" || -L "$1" || "$1" != *.dmg || "$1" == -* || -z "$2" ]]; then
-  echo "usage: $0 <disk image.dmg> <version>" >&2
+if [[ $# -lt 2 || $# -gt 3 || ( $# == 3 && "$3" != --verify-only ) || ! -f "$1" || -L "$1" || "$1" != *.dmg || "$1" == -* || -z "$2" ]]; then
+  echo "usage: $0 <disk image.dmg> <version> [--verify-only]" >&2
   exit 2
 fi
 DMG="$1" VERSION="$2"
@@ -63,6 +63,8 @@ check_app() {
 }
 
 check_app
-codesign --sign "$IDENTITY" --timestamp=none "$DMG"
+if [[ ${3:-} != --verify-only ]]; then
+  codesign --sign "$IDENTITY" --timestamp=none "$DMG"
+fi
 codesign --verify --strict -R "$REQUIREMENT" "$DMG"
 hdiutil verify "$DMG" >/dev/null

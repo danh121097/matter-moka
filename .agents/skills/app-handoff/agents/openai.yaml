@@ -1,0 +1,5 @@
+interface:
+  display_name: "Hand off"
+  short_description: "Pause a branch so anyone can go on"
+policy:
+  allow_implicit_invocation: false

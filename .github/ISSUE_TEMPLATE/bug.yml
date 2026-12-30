@@ -1,0 +1,47 @@
+name: Something is wrong
+description: A crash, a wrong screen, a message that did not arrive
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Please leave out messages, names, tokens and the address of your server, also in pictures. For a weakness in security, use **Report a vulnerability** on the Security page instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you did, step by step, what you saw, and what you expected.
+    validations:
+      required: true
+  - type: dropdown
+    id: often
+    attributes:
+      label: How often
+      options: [Every time, Sometimes, Once]
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: Version of Matter Moka
+      placeholder: 1.0.0
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Mac and version of macOS
+      placeholder: MacBook Air M2, macOS 26.1
+    validations:
+      required: true
+  - type: input
+    id: server
+    attributes:
+      label: Version of your Mattermost server
+      placeholder: "10.6"
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Pictures, or the crash report
+      description: Crash reports are in Console, under Crash Reports. Look through them before you send them.

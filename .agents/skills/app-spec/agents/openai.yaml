@@ -1,0 +1,5 @@
+interface:
+  display_name: "Spec"
+  short_description: "Cut the approved docs into tickets"
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,5 @@
+interface:
+  display_name: "Grill"
+  short_description: "Decide a change before it is built"
+policy:
+  allow_implicit_invocation: false

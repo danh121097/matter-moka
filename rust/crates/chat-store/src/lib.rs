@@ -1,0 +1,53 @@
+//! SQLite cache for Matter Moka: schema, migrations and typed queries.
+//!
+//! Only the sync engine writes here, and the main thread never opens the
+//! database. Plain Rust: this crate must never depend on GPUI.
+
+pub mod bookmarks;
+pub mod demo;
+pub mod evict;
+pub mod media;
+mod migrations;
+mod open;
+pub mod outbox;
+pub mod posts;
+pub mod sidebar;
+mod sidebar_cache;
+
+pub use migrations::{LATEST_VERSION, schema_version};
+pub use open::{BUSY_TIMEOUT, Store, account_key, forget, is_account_key, path_for_key};
+
+/// Why the store could not be opened or used.
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    /// SQLite reported an error.
+    #[error("database error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    /// The database directory could not be created.
+    #[error("could not create the database folder: {0}")]
+    Io(#[from] std::io::Error),
+    /// The file was written by a newer Matter Moka, whose schema this one cannot read.
+    #[error("the database is at schema version {found}, newer than this Matter Moka's {supported}")]
+    TooNew {
+        /// The version in the file.
+        found: i64,
+        /// The newest version this build knows.
+        supported: i64,
+    },
+}
+
+impl StoreError {
+    /// Whether another connection held the database: trying again helps.
+    pub fn is_locked(&self) -> bool {
+        matches!(self, Self::Sqlite(rusqlite::Error::SqliteFailure(error, _))
+            if matches!(error.code, rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked))
+    }
+}
+
+/// Store results.
+pub type Result<T, E = StoreError> = std::result::Result<T, E>;
+
+/// Serializes a value the server sent so it can be read back later.
+fn json<T: serde::Serialize>(value: &T) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "{}".to_owned())
+}

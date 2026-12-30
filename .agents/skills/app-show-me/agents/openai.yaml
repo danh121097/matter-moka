@@ -1,0 +1,5 @@
+interface:
+  display_name: "Show me"
+  short_description: "See the app or a flow as pictures"
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,7 @@
+---
+source: crates/chat-markdown/tests/suite/ast.rs
+expression: "render(\"~town-square and ~off-topic~ stay text\")"
+---
+~town-square and ~off-topic~ stay text
+----
+<p><a href="matter-moka://channel/town-square">~town-square</a> and <a href="matter-moka://channel/off-topic">~off-topic</a>~ stay text</p>

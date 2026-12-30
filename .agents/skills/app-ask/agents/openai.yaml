@@ -1,0 +1,5 @@
+interface:
+  display_name: "Ask"
+  short_description: "Get an answer, change nothing"
+policy:
+  allow_implicit_invocation: false

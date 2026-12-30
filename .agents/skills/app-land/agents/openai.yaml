@@ -1,0 +1,5 @@
+interface:
+  display_name: "Land"
+  short_description: "Put the branch on the base branch as one commit"
+policy:
+  allow_implicit_invocation: false

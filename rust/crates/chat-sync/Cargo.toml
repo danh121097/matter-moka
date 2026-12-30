@@ -1,0 +1,52 @@
+[package]
+name = "chat-sync"
+description = "Sync engine that merges REST and WebSocket data into the store. No GPUI."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-channel.workspace = true
+bytes.workspace = true
+icu_normalizer.workspace = true
+jiff.workspace = true
+chat-api.workspace = true
+chat-markdown.workspace = true
+chat-model.workspace = true
+chat-notify.workspace = true
+chat-store.workspace = true
+regex.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+futures-util.workspace = true
+tracing.workspace = true
+url.workspace = true
+web-time.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+if-watch.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2.workspace = true
+objc2.workspace = true
+objc2-app-kit = { workspace = true, features = ["NSWorkspace"] }
+objc2-foundation = { workspace = true, features = ["block2", "NSNotification", "NSOperation"] }
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util", "net", "rt-multi-thread", "test-util"] }
+tokio-tungstenite.workspace = true
+tracing-subscriber.workspace = true
+wiremock.workspace = true
+
+[[bench]]
+name = "bridge"
+harness = false

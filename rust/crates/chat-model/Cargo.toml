@@ -1,0 +1,22 @@
+[package]
+name = "chat-model"
+description = "The models and rules every Matter Moka app shares. No GPUI, no database."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+icu_normalizer.workspace = true
+jiff.workspace = true
+chat-api.workspace = true
+chat-markdown.workspace = true
+chat-notify.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true

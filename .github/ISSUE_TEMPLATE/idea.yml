@@ -1,0 +1,25 @@
+name: An idea
+description: Something the app should do, or do differently
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: What is planned, and what the app will not do, is in the [product design](../blob/HEAD/docs/product-design.md).
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is hard today
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+    validations:
+      required: true
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Would you build it?
+      options:
+        - label: I would like to work on it

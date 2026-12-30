@@ -1,0 +1,40 @@
+[package]
+name = "chat-bridge"
+description = "What the Swift side of the app sees: rows ready to draw, and actions."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["lib", "staticlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "bindgen.rs"
+
+[lints.clippy]
+unwrap_used = "warn"
+
+[dependencies]
+async-channel.workspace = true
+chat-api.workspace = true
+chat-markdown.workspace = true
+chat-model.workspace = true
+chat-notify.workspace = true
+chat-sync.workspace = true
+jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+uniffi = { version = "0.33", features = ["cli"] }
+url.workspace = true
+
+[dev-dependencies]
+chat-store.workspace = true
+proptest.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+wiremock.workspace = true

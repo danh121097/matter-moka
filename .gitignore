@@ -1,0 +1,25 @@
+# Built or written by the scripts
+.build/
+.swiftpm/
+dist/
+Generated/
+Sources/Core/ChatBridge/
+Sources/Core/ChatBridgeFFI/
+rust/target/
+__pycache__/
+
+# This Mac, this editor, this session
+.DS_Store
+.vscode/
+.idea/
+xcuserdata/
+.claude/settings.local.json
+.claude/worktrees/
+plans/
+
+# Never in a repository
+.env
+.env.*
+*.p12
+*.cer
+*.mobileprovision

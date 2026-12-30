@@ -1,0 +1,5 @@
+interface:
+  display_name: "Release check"
+  short_description: "Check everything before a DMG"
+policy:
+  allow_implicit_invocation: false

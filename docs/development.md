@@ -45,7 +45,7 @@ Measured on an M4 Pro with macOS 27. The first start after a build takes about 8
 
 A row draws itself into memory of its own, cut to what is in it (`RowCanvas`). Left to AppKit, each took the width of the pane and was drawn on the graphics chip, which held more than a hundred megabytes for a moment: the peak on 200 messages fell from 239 to 76 MB, and with a real account the app rests at about 72 MB.
 
-Memory comes from three things: live objects, pictures (at most 24 MB decoded, no larger than shown), and pieces freed after a peak. `SpareMemory` gives the last back to macOS once a channel was left, pictures have come or the app is in the background. `footprint` shows the whole, `heap` what is alive.
+Memory comes from three things: live objects, pictures, and pieces freed after a peak. The decoded picture caches target 24 MiB in all, 6 for faces and emoji and 18 shared by message pictures and file tiles. Views and decodes in progress can hold more. An evicted picture can be requested again from the core's media cache. `SpareMemory` gives freed pieces back to macOS once a channel was left, pictures have come or the app is in the background. `footprint` shows the whole, `heap` what is alive.
 
 For a slow screen, `sample MatterMoka 5` during the movement shows what holds the main thread; `footprint -p MatterMoka` shows what kind of memory grows. Open the app with `open`, not by its executable: started from a shell it may get no window.
 

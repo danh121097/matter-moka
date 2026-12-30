@@ -130,6 +130,14 @@ struct MessageListTests {
         list.scroll.frame.size.width = 460
         list.use(narrow)
         #expect(list.readingPlace() == .row(key: all[60].key, offset: 0))
+        list.use(measure)
+        #expect(list.readingPlace() == .row(key: all[60].key, offset: 0))
+        // The remembered heights belong to the old text.
+        var changed = all[60]
+        changed.blocks = []
+        list.apply(ListChanges(removed: [], inserted: [], updated: [.init(index: 60, row: changed)], count: 150, startsOver: false))
+        list.use(narrow)
+        #expect(list.table.rect(ofRow: 60).height == narrow.layout(changed).height)
     }
 
     /// A quiet channel while the window is resized and a message arrives.
@@ -149,6 +157,11 @@ struct MessageListTests {
         try await Task.sleep(for: .milliseconds(100))
         #expect(list.rows.count == all.count + 1 && list.table.numberOfRows == all.count + 1)
         list.table.layoutSubtreeIfNeeded()
+        var final = measure
+        final.width = 460
+        for index in [0, 127, 128, 256, all.count] {
+            #expect(list.table.rect(ofRow: index).height == final.layout(list.rows[index]).height)
+        }
     }
 
     /// An emoji alone is large as a message, and stays inside its chip as a reaction.
@@ -174,7 +187,7 @@ struct MessageListTests {
 
     @Test(arguments: [MessageStyle.rows, .bubbles(showsFaces: false), .bubbles(showsFaces: true)], [320, 700, 1400])
     func nothingStandsOutsideItsRow(style: MessageStyle, width: CGFloat) {
-        let layouts = RowMeasure(width: width, style: style, ink: measure.ink).layouts(rows)
+        let layouts = RowMeasure(width: width, style: style, ink: measure.ink).layouts(rows[...])
         for layout in layouts {
             #expect(layout.height > 0 && layout.height < 6000)
             for target in layout.targets { #expect(CGRect(x: -1, y: -2, width: width + 2, height: layout.height + 4).contains(target.box)) }

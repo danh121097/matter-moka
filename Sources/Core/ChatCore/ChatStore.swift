@@ -499,7 +499,7 @@ public final class ChatStore {
         case .uploaded(let ids):
             files.adopt(ids)
             pictures.adopt(ids)
-        case .draft(let channelID, let rootID, let text): conversation(rootID.isEmpty ? channelID : rootID)?.take(draft: text)
+        case .draft(let channelID, let rootID, let text, let revision): conversation(rootID.isEmpty ? channelID : rootID)?.take(draft: text, revision: revision)
         case .connection(let link):
             guard self.link != link else { return }
             self.link = link
@@ -515,6 +515,7 @@ public final class ChatStore {
         case .told(let message): told = message
         case .ended(let isExpired):
             if isExpired { prepareToQuit() } else { PastedPictures.removeAll() }
+            pictures.end()
             files.end()
             workspace = nil
             ended(isExpired)

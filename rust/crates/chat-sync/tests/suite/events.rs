@@ -660,7 +660,35 @@ async fn threads_and_drafts() {
         "half"
     );
 
-    let (seen, store, _dir) = run(vec![event(WsEvent::DraftDeleted(draft))]).await;
+    // A delete from another device races with a newer local save.
+    let (seen, store, _dir) = run(vec![
+        event(WsEvent::DraftCreated(draft.clone())),
+        Command::SaveDraft {
+            channel_id: "c1".into(),
+            root_id: String::new(),
+            message: "newer".into(),
+            file_ids: Vec::new(),
+        },
+        event(WsEvent::DraftDeleted(draft.clone())),
+    ])
+    .await;
+    assert_eq!(
+        posts::draft(store.conn(), "c1", "")
+            .unwrap()
+            .map(|d| d.message),
+        Some("newer".into())
+    );
+    assert!(
+        !seen
+            .iter()
+            .any(|c| matches!(c, ChangeSet::Draft { draft: None, .. }))
+    );
+
+    let (seen, store, _dir) = run(vec![
+        event(WsEvent::DraftCreated(draft.clone())),
+        event(WsEvent::DraftDeleted(draft)),
+    ])
+    .await;
     assert!(
         seen.iter()
             .any(|c| matches!(c, ChangeSet::Draft { draft: None, .. }))

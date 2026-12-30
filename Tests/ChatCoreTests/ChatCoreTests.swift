@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import Testing
@@ -46,10 +47,11 @@ struct ChatCoreTests {
 
     @Test func aDraftFromElsewhereNeverReplacesWhatIsBeingWritten() {
         let conversation = ConversationStore(id: "c", channelID: "c", workspace: nil, edits: KeptEdits())
-        conversation.take(draft: "from the phone")
+        conversation.take(draft: "from the phone", revision: 2)
+        conversation.take(draft: "", revision: 1)
         #expect(conversation.draft == "from the phone")
         conversation.draft = "from the phone, and more"
-        conversation.take(draft: "older")
+        conversation.take(draft: "older", revision: 2)
         #expect(conversation.draft == "from the phone, and more")
     }
 
@@ -97,6 +99,23 @@ struct ChatCoreTests {
         channel.draft = ""
         store.take([.event(.editRefused(postId: row.id, reason: "Too late."))])
         #expect(channel.editing == row && channel.draft == "better words")
+    }
+
+    @Test func aLateRefusalLeavesTheNewerEditWhereItWasWritten() throws {
+        let store = ChatStore.sample(messages: 40)
+        let channel = try #require(store.channel)
+        channel.editLast()
+        let row = try #require(channel.editing)
+        channel.draft = "first edit"
+        channel.send()
+        channel.edit(row)
+        channel.draft = "still writing"
+        store.open(channel: "general")
+        store.take([.event(.editRefused(postId: row.id, reason: "Too late."))])
+        store.goBack()
+        let back = try #require(store.channel)
+        back.edit(row)
+        #expect(back.draft == "still writing")
     }
 
     @Test func theArrowsLeadWhereThePersonWas() {
@@ -292,6 +311,97 @@ struct ChatCoreTests {
         #expect(badge([channel("one")]) == "•")
         #expect(badge([channel("one", mentions: 3, muted: true), channel("two", unread: false)]) == nil)
         #expect(badge([channel("one", mentions: 120)]) == "99+")
+    }
+
+    private func png(_ color: CGColor, side: Int = 1) throws -> Data {
+        let context = try #require(CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        context.setFillColor(color)
+        context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        let image = try #require(context.makeImage())
+        return try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+    }
+
+    @Test func iconsAreRequestedOnceAndCanReturnAfterEviction() async throws {
+        let pictures = Pictures()
+        let data = try png(.init(red: 1, green: 0, blue: 0, alpha: 1))
+        var asked: [String] = []
+        pictures.ask = { kind, id in
+            asked.append(id)
+            pictures.take([.init(kind, id, bytes: data)])
+        }
+        defer { pictures.ask = { _, _ in } }
+        for id in ["face", "emoji"] {
+            let get = id == "face" ? pictures.face : pictures.emoji
+            for _ in 0..<2 {
+                #expect(get(id) == nil && get(id) == nil)
+                await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+                #expect(get(id) != nil)
+                pictures.rest()
+            }
+        }
+        #expect(asked == ["face", "face", "emoji", "emoji"])
+    }
+
+    @Test func aRowLargerThanTheEmojiCacheFinishesDrawing() throws {
+        let pictures = Pictures()
+        let data = try png(.init(red: 0, green: 1, blue: 0, alpha: 1), side: 96)
+        let ids = (0..<200).map { "emoji-\($0)" }
+        let emoji = pictures.emojiForRow()
+        for id in ids { _ = emoji(id) }
+        pictures.take(ids.map { .init(.emoji, $0, bytes: data) })
+        #expect(ids.allSatisfy { emoji($0) != nil })
+    }
+
+    @Test func aVisibleRowRetriesAnEvictedEmojiAfterReconnecting() async throws {
+        let pictures = Pictures()
+        let data = try png(.init(red: 0, green: 1, blue: 0, alpha: 1))
+        let emoji = pictures.emojiForRow()
+        var attempts = 0
+        pictures.ask = { [weak pictures] kind, id in
+            attempts += 1
+            pictures?.take([.init(kind, id, bytes: attempts == 1 ? nil : data)])
+        }
+        #expect(emoji("e") == nil)
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        pictures.rest()
+        pictures.askAgain()
+        _ = emoji("e")
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        #expect(attempts == 2 && emoji("e") != nil)
+    }
+
+    @Test func aSessionEndingReleasesPendingTiles() async {
+        let pictures = Pictures()
+        pictures.ask = { [weak pictures] _, _ in pictures?.end() }
+        let tile = await pictures.small.get("photo", CGSize(width: 40, height: 40), fromTop: false)
+        #expect(tile == nil)
+    }
+
+    @Test func aFailedRefreshLeavesThePreviousAvatar() throws {
+        let pictures = Pictures()
+        let data = try png(.init(red: 1, green: 0, blue: 0, alpha: 1))
+        pictures.take([.init(.face, "person", bytes: data)])
+        let original = try #require(pictures.face("person"))
+        pictures.renewFace("person")
+        pictures.take([.init(.face, "person", bytes: nil)])
+        #expect(pictures.face("person") === original)
+    }
+
+    @Test func twoPicturesPastedInOneSecondKeepTheirOwnBytes() throws {
+        let files = FileManager.default, date = Date.now
+        let folder = files.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? files.removeItem(at: folder) }
+        let red = try png(.init(red: 1, green: 0, blue: 0, alpha: 1)), blue = try png(.init(red: 0, green: 0, blue: 1, alpha: 1))
+        try #require(red != blue)
+        let first = try PastedPictures.keep(red, in: folder, at: date)
+        let second = try PastedPictures.keep(blue, in: folder, at: date)
+        #expect(first.lastPathComponent != second.lastPathComponent)
+        #expect(try Data(contentsOf: first) == red)
+        #expect(try Data(contentsOf: second) == blue)
+        #expect(try files.attributesOfItem(atPath: folder.path)[.posixPermissions] as? Int == 0o700)
+        for file in [first, second] {
+            #expect(try files.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int == 0o600)
+        }
     }
 
     @Test func filesWaitWhereTheyWereAttached() {

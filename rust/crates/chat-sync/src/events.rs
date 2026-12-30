@@ -447,6 +447,13 @@ pub(crate) fn apply(
             });
         }
         WsEvent::DraftDeleted(draft) => {
+            // A delete from another device can arrive after a newer local save.
+            // Keep the text in the composer as well as the copy on disk.
+            if posts::draft(conn, &draft.channel_id, &draft.root_id)?
+                .is_some_and(|stored| stored.update_at > draft.update_at.max(draft.delete_at))
+            {
+                return Ok(());
+            }
             posts::delete_draft(conn, &draft.channel_id, &draft.root_id)?;
             dirty.direct.push(ChangeSet::Draft {
                 channel_id: draft.channel_id,

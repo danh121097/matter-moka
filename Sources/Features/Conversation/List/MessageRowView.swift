@@ -22,6 +22,7 @@ final class MessageRowView: NSView, NSViewToolTipOwner {
     private var skeletons: [String: SkeletonLayer] = [:]
     private var ink: Ink?
     private var pictures: Pictures?
+    private var emoji: @MainActor (String) -> CGImage? = { _ in nil }
     private var pressed: RowLayout.Action?
 
     override var isFlipped: Bool { true }
@@ -56,6 +57,7 @@ final class MessageRowView: NSView, NSViewToolTipOwner {
     var isHovered = false { didSet { if isHovered != oldValue { showGround() } } }
 
     func show(_ layout: RowLayout, row message: MessageRow, ink: Ink, pictures: Pictures) {
+        emoji = pictures.emojiForRow()
         let isSame = key == message.key && row?.words.map(\.text.string) == layout.words.map(\.text.string)
         (self.row, self.ink, self.pictures, key) = (layout, ink, pictures, message.key)
         if isSame { showSelection() } else { unselect() }
@@ -69,6 +71,11 @@ final class MessageRowView: NSView, NSViewToolTipOwner {
     }
 
     func uses(_ fresh: Set<String>) -> Bool { row.map { !$0.pictures.isDisjoint(with: fresh) } ?? false }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        emoji = { _ in nil }
+    }
 
     // MARK: Drawing
 
@@ -86,7 +93,7 @@ final class MessageRowView: NSView, NSViewToolTipOwner {
         sheet.frame = place
         sheet.contentsScale = scale
         sheet.contents = RowCanvas.draw(place, scale: scale) { context in
-            let painter = RowPainter(context: context, ink: ink, pictures: pictures, share: share)
+            let painter = RowPainter(context: context, ink: ink, pictures: pictures, emoji: emoji, share: share)
             layout.pieces.forEach(painter.paint)
         }
         showSkeletons(layout, pictures, isDark: ink.isDark)
@@ -249,6 +256,7 @@ private struct RowPainter {
     let context: CGContext
     let ink: Ink
     let pictures: Pictures
+    let emoji: @MainActor (String) -> CGImage?
     let share: Double
 
     /// Fills up as the files go.
@@ -283,7 +291,7 @@ private struct RowPainter {
 
     func paint(_ piece: RowLayout.Piece) {
         switch piece {
-        case .text(let text, let place): text.draw(at: place, in: context) { pictures.emoji($0) }
+        case .text(let text, let place): text.draw(at: place, in: context) { emoji($0) }
         case .box(let box, let corner, let role, let border):
             let path = Self.rounded(box, corner)
             context.setFillColor(ink[role])

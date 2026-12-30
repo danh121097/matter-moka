@@ -4,21 +4,24 @@ import ImageIO
 import Observation
 
 /// The faces and pictures on screen, decoded off the main actor and asked for once.
-@MainActor @Observable
+@MainActor
 public final class Pictures {
-    public private(set) var faces: [String: CGImage] = [:]
-    public private(set) var emoji: [String: CGImage] = [:]
+    /// A face arriving should only update views waiting for that person.
+    @Observable fileprivate final class Icon { var image: CGImage? }
+    private let icons = NSCache<NSString, Icon>()
+    private var loading: [String: Icon] = [:]
     /// The list draws by itself, so it is told which people, emoji or files are new.
-    @ObservationIgnored public var watchers: [ObjectIdentifier: (Set<String>) -> Void] = [:]
-    @ObservationIgnored private let images = NSCache<NSString, CGImage>()
-    @ObservationIgnored private var missing: Set<String> = []
+    public var watchers: [ObjectIdentifier: (Set<String>) -> Void] = [:]
+    private let images = NSCache<NSString, CGImage>()
+    private var missing: [String: Kind] = [:]
     /// Tiles of files.
-    @ObservationIgnored public private(set) lazy var small = SmallPictures { [weak self] in await self?.whole($0) }
+    public private(set) lazy var small = SmallPictures(kept: images) { [weak self] in await self?.whole($0) }
     /// Who waits for one to make a small one of it.
-    @ObservationIgnored private var waiting: [String: [CheckedContinuation<CGImage?, Never>]] = [:]
+    private var waiting: [String: [CheckedContinuation<CGImage?, Never>]] = [:]
     /// What was asked for and is not here.
-    @ObservationIgnored private var asked: [String: Kind] = [:]
-    @ObservationIgnored var ask: (Kind, String) -> Void = { _, _ in }
+    private var asked: [String: Kind] = [:]
+    private var hasEnded = false
+    var ask: (Kind, String) -> Void = { _, _ in }
 
     enum Kind { case face, emoji, image }
 
@@ -29,23 +32,40 @@ public final class Pictures {
     /// Those that only a tile waits for, so that no more is read of them than it needs.
     nonisolated let forTiles = LockedValue<Set<String>>([])
 
-    init() { images.totalCostLimit = 12 << 20 }
-
-    public func face(_ id: String) -> CGImage? {
-        if let face = faces[id] { return face }
-        request(.face, id)
-        return nil
+    init() {
+        images.totalCostLimit = 18 << 20
+        icons.totalCostLimit = 6 << 20
+        icons.countLimit = 1024
     }
 
-    public func emoji(_ id: String) -> CGImage? {
-        if let picture = emoji[id] { return picture }
-        request(.emoji, id)
-        return nil
+    public func face(_ id: String) -> CGImage? { icon(.face, id)?.image }
+    public func emoji(_ id: String) -> CGImage? { icon(.emoji, id)?.image }
+
+    /// Keep each emoji slot for the life of the visible row. Otherwise a row larger
+    /// than the cache would evict and request its own pictures on every redraw.
+    public func emojiForRow() -> @MainActor (String) -> CGImage? {
+        var visible: [String: Icon] = [:]
+        return { [weak self] id in
+            // A failed slot may have been evicted before reconnecting.
+            if let icon = visible[id], icon.image != nil || self?.missing[id] != nil { return icon.image }
+            let icon = self?.icon(.emoji, id)
+            visible[id] = icon
+            return icon?.image
+        }
+    }
+
+    private func icon(_ kind: Kind, _ id: String) -> Icon? {
+        guard !id.isEmpty, !hasEnded else { return nil }
+        if let icon = icons.object(forKey: id as NSString) ?? loading[id] { return icon }
+        let icon = Icon()
+        loading[id] = icon
+        request(kind, id)
+        return icon
     }
 
     public func image(_ id: String) -> CGImage? {
         if let image = images.object(forKey: id as NSString) { return image }
-        if !missing.contains(id) { request(.image, id) }
+        if missing[id] == nil { request(.image, id) }
         return nil
     }
 
@@ -55,7 +75,7 @@ public final class Pictures {
     /// Once, and it is not kept here: whoever asks makes something smaller of it.
     private func whole(_ id: String) async -> CGImage? {
         if let picture = images.object(forKey: id as NSString) { return picture }
-        guard !missing.contains(id) else { return nil }
+        guard missing[id] == nil, !id.isEmpty, !hasEnded else { return nil }
         return await withCheckedContinuation {
             waiting[id, default: []].append($0)
             if asked[id] == nil { forTiles.with { _ = $0.insert(id) } }
@@ -65,7 +85,7 @@ public final class Pictures {
 
     /// Asks after this turn of the run loop: a view that is being drawn must not change anything.
     private func request(_ kind: Kind, _ id: String) {
-        guard !id.isEmpty, asked[id] == nil else { return }
+        guard !hasEnded, !id.isEmpty, asked[id] == nil else { return }
         asked[id] = kind
         let ask = ask
         DispatchQueue.main.async { ask(kind, id) }
@@ -73,7 +93,10 @@ public final class Pictures {
 
     /// The old one is shown until the new one is here.
     func renewFace(_ id: String) {
-        if faces[id] != nil { request(.face, id) }
+        if icons.object(forKey: id as NSString) != nil {
+            missing[id] = nil
+            request(.face, id)
+        }
     }
 
     /// Files from this Mac are on the server, by their new ids. What was shown of them stays.
@@ -89,10 +112,21 @@ public final class Pictures {
         SpareMemory.giveBack()
     }
 
-    /// Forgets the large ones. What is on the screen stays there.
+    /// What is already on the screen stays there.
     public func rest() {
+        icons.removeAllObjects()
         images.removeAllObjects()
         leaveFiles()
+    }
+
+    /// No reply can arrive once the session's listener has stopped.
+    func end() {
+        hasEnded = true
+        let pending = waiting
+        waiting.removeAll()
+        for answers in pending.values { answers.forEach { $0.resume(returning: nil) } }
+        loading.removeAll()
+        rest()
     }
 
     /// There is a connection again, so what did not come may come now.
@@ -100,11 +134,12 @@ public final class Pictures {
         let waiting = asked
         asked = [:]
         let gone = missing
-        missing = []
+        missing = [:]
         for (id, kind) in waiting where kind != .image { request(kind, id) }
+        for (id, kind) in gone where kind != .image && icons.object(forKey: id as NSString) != nil { request(kind, id) }
         // Nobody else would ask for these again.
         for id in self.waiting.keys { request(.image, id) }
-        let fresh = gone.union(waiting.keys)
+        let fresh = Set(gone.keys).union(waiting.keys)
         if !fresh.isEmpty { watchers.values.forEach { $0(fresh) } }
     }
 
@@ -116,21 +151,25 @@ public final class Pictures {
     }
 
     func take(_ news: [Decoded]) {
+        guard !hasEnded else { return }
         var fresh = Set<String>()
         for picture in news {
             fresh.insert(picture.id)
             asked[picture.id] = nil
             switch (picture.kind, picture.image) {
-            case (.face, let image?): faces[picture.id] = image
-            case (.emoji, let image?): emoji[picture.id] = image
+            case (.face, let image), (.emoji, let image):
+                let key = picture.id as NSString
+                let icon = loading.removeValue(forKey: picture.id) ?? icons.object(forKey: key) ?? Icon()
+                if let image { icon.image = image }
+                icons.setObject(icon, forKey: key, cost: icon.image.map { $0.bytesPerRow * $0.height } ?? 0)
+                missing[picture.id] = image == nil ? picture.kind : nil
             case (.image, let image?):
                 SpareMemory.giveBack()
                 if answer(picture) { continue }
                 images.setObject(image, forKey: picture.id as NSString, cost: image.bytesPerRow * image.height)
             case (.image, nil):
-                missing.insert(picture.id)
+                missing[picture.id] = .image
                 answer(picture)
-            default: break
             }
         }
         if !fresh.isEmpty { watchers.values.forEach { $0(fresh) } }

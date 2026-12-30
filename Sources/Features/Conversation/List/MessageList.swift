@@ -45,7 +45,10 @@ struct MessageList: NSViewRepresentable {
         host.start = { [weak conversation, weak list] in
             guard let conversation, let list else { return }
             list.start(with: conversation.rows)
-            conversation.changed = { [weak list] in list?.apply($0) }
+            conversation.changed = { [weak list, weak conversation] changes in
+                if changes.startsOver, let conversation { list?.start(with: conversation.rows) }
+                else { list?.apply(changes) }
+            }
             conversation.moved = { [weak list] in list?.moved($0, $1) }
         }
         return host

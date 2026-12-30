@@ -42,8 +42,10 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     private(set) var rows: [MessageRow] = []
     private(set) var isAtEnd = true
     private var heights: [CGFloat] = []
-    /// The width the rows on the screen were laid out for last.
-    private var drawnWidth: CGFloat = 0
+    private var drawn: RowMeasure?
+    /// The other width of a channel with and without a thread beside it.
+    private var previous: (measure: RowMeasure, heights: [CGFloat])?
+    private var initial: [MessageRow]?
     private var measure: RowMeasure
     private let pictures: Pictures
     /// Layouts of rows that are or were just on screen. The rest is made again when it comes near.
@@ -59,7 +61,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     init(measure: RowMeasure, pictures: Pictures) {
         (self.measure, self.pictures) = (measure, pictures)
         super.init()
-        layouts.countLimit = 400
+        layouts.countLimit = 128
         let column = NSTableColumn(identifier: .init("message"))
         column.resizingMask = .autoresizingMask
         table.addTableColumn(column)
@@ -124,54 +126,81 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
 
     // MARK: Changes
 
-    /// Starts with what is there already.
+    /// A fresh list supersedes any changes still on the way from an earlier visit.
     func start(with rows: [MessageRow]) {
-        guard !rows.isEmpty else { return }
-        apply(ListChanges(removed: [], inserted: rows.enumerated().map { PlacedRow(index: UInt32($0.offset), row: $0.element) },
-                          updated: [], count: UInt32(rows.count), startsOver: true))
+        guard !rows.isEmpty || !self.rows.isEmpty || work != nil else { return }
+        work?.cancel()
+        work = nil
+        waiting.removeAll()
+        initial = rows
+        next()
     }
 
     func apply(_ changes: ListChanges) {
         waiting.append(changes)
-        if work == nil { next() }
+        next()
     }
 
-    /// Few rows are laid out at once, since that is faster than another turn. Many are laid out
-    /// away from the main thread, and what comes meanwhile waits its turn.
+    /// Keep the input until it commits. A resize can then cancel obsolete work without
+    /// dropping a message that arrived while the previous batch was still running.
     private func next() {
-        while !waiting.isEmpty {
-            let changes = waiting.removeFirst()
-            let new = changes.inserted.map(\.row) + changes.updated.map(\.row)
-            guard new.count > 250 else {
-                commit(changes, with: measure.layouts(new), by: measure)
-                continue
-            }
-            let measure = measure
-            work = Task { [weak self] in
-                let layouts = await Task.detached(priority: .userInitiated) { measure.layouts(new) }.value
-                guard let self, !Task.isCancelled else { return }
-                work = nil
-                commit(changes, with: layouts, by: measure)
-                if measure != self.measure { remeasure() }
-                // Laying out again may have begun; it goes on with what waits.
-                if work == nil { next() }
-            }
-            return
+        while work == nil {
+            if let initial {
+                layout(initial, keeping: (initial.count - 48)..<initial.count) { list, result in
+                    list.initial = nil
+                    list.rows = initial
+                    list.previous = nil
+                    list.install(result)
+                    list.fit()
+                    if let new = result.firstUnread {
+                        list.show(.row(key: initial[new].key, offset: -list.scroll.contentView.bounds.height / 3))
+                    } else {
+                        list.show(.end)
+                    }
+                    list.scrolled()
+                }
+            } else if !rows.isEmpty, drawn != measure {
+                if let previous, previous.measure == measure {
+                    resize(RowHeights(values: previous.heights))
+                } else {
+                    let visible = table.rows(in: table.visibleRect)
+                    layout(rows, keeping: (visible.lowerBound - 20)..<(visible.upperBound + 20)) { $0.resize($1) }
+                }
+            } else if let changes = waiting.first {
+                let new = changes.inserted.map(\.row) + changes.updated.map(\.row)
+                layout(new, keeping: 0..<min(64, new.count)) { list, result in
+                    list.waiting.removeFirst()
+                    list.commit(changes, with: result, for: new)
+                }
+            } else { return }
         }
     }
 
-    private func commit(_ changes: ListChanges, with new: [RowLayout], by measure: RowMeasure) {
+    private func layout(_ rows: [MessageRow], keeping range: Range<Int>,
+                        then commit: @escaping @MainActor (MessageListController, RowHeights) -> Void) {
+        let measure = measure
+        guard rows.count > 250 else { return commit(self, RowHeights(rows, by: measure, keeping: range)) }
+        work = Task(priority: .userInitiated) { [weak self] in
+            guard let result = await RowHeights.measure(rows, by: measure, keeping: range),
+                  let self, !Task.isCancelled else { return }
+            work = nil
+            commit(self, result)
+            next()
+        }
+    }
+
+    private func commit(_ changes: ListChanges, with result: RowHeights, for new: [MessageRow]) {
         let isFirst = changes.startsOver || rows.isEmpty
         let place = isFirst ? .end : readingPlace()
-        var fresh: [String: RowLayout] = [:]
-        for (placed, layout) in zip(changes.inserted + changes.updated, new) {
-            fresh[placed.row.key] = layout
-            layouts.setObject(layout, forKey: placed.row.key as NSString)
-        }
+        // applied visits insertions first and updates second, just as they were measured.
+        var sizes = result.values.makeIterator()
         guard let newRows = changes.applied(to: rows, make: \.row),
-              let newHeights = changes.applied(to: heights, make: { fresh[$0.row.key]?.height ?? 0 }) else { return }
+              let newHeights = changes.applied(to: heights, make: { _ in sizes.next()! }) else { return }
         (rows, heights) = (newRows, newHeights)
-        if drawnWidth == 0 { drawnWidth = measure.width }
+        previous = nil
+        drawn = measure
+        if new.count > result.nearby.count { layouts.removeAllObjects() }
+        for (index, layout) in result.nearby { layouts.setObject(layout, forKey: new[index].key as NSString) }
         for change in changes.updated where change.row.state == .sent { shares[change.row.key] = nil }
         if isFirst {
             table.reloadData()
@@ -203,47 +232,37 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
 
     // MARK: Looks
 
-    /// Another width, style or colour. Everything is laid out again for it, first what is in sight.
     func use(_ new: RowMeasure) {
         guard new != measure, new.width > 1 else { return }
         measure = new
-        if work == nil { remeasure() }
+        work?.cancel()
+        work = nil
+        next()
     }
 
-    private func remeasure() {
-        guard !rows.isEmpty else { return }
-        let (rows, measure) = (rows, measure)
-        guard rows.count > 250 else { return commit(measure.layouts(rows)) }
-        work = Task { [weak self] in
-            let layouts = await Task.detached(priority: .userInitiated) { measure.layouts(rows) }.value
-            guard let self, !Task.isCancelled else { return }
-            work = nil
-            commit(layouts)
-            if measure != self.measure { remeasure() } else { next() }
-        }
-    }
-
-    private func commit(_ all: [RowLayout]) {
-        guard all.count == rows.count else { return remeasure() }
-        let place = readingPlace()
-        heights = all.map(\.height)
+    private func install(_ result: RowHeights) {
+        drawn = measure
+        heights = result.values
         layouts.removeAllObjects()
-        let visible = table.rows(in: table.visibleRect)
-        for index in max(0, visible.lowerBound - 20)..<min(rows.count, visible.upperBound + 20) {
-            layouts.setObject(all[index], forKey: rows[index].key as NSString)
-        }
+        for (index, layout) in result.nearby { layouts.setObject(layout, forKey: rows[index].key as NSString) }
         table.reloadData()
+    }
+
+    private func resize(_ result: RowHeights) {
+        let place = readingPlace()
+        let old = drawn
+        if let old { previous = (old, heights) }
+        install(result)
         fit()
         show(place)
         table.layoutSubtreeIfNeeded()
-        slide(from: drawnWidth)
-        drawnWidth = measure.width
+        if let old { slide(from: old.width) }
     }
 
     private func layout(of index: Int) -> RowLayout {
         let key = rows[index].key as NSString
-        if let layout = layouts.object(forKey: key), layout.width == measure.width { return layout }
-        let layout = measure.layout(rows[index])
+        if let layout = layouts.object(forKey: key) { return layout }
+        let layout = (drawn ?? measure).layout(rows[index])
         layouts.setObject(layout, forKey: key)
         return layout
     }

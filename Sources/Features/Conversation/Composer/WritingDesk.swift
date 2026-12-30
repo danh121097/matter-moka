@@ -127,7 +127,12 @@ final class WritingDesk {
 
     func attach(_ files: [URL]) {
         // Mattermost takes ten with a message.
-        conversation.files += files.filter { !conversation.files.contains($0) && !$0.hasDirectoryPath }.prefix(10 - conversation.files.count)
+        var attached = conversation.files
+        for file in files {
+            guard attached.count < 10 else { break }
+            if !file.hasDirectoryPath, !attached.contains(file) { attached.append(file) }
+        }
+        conversation.files = attached
         view.map { _ = $0.window?.makeFirstResponder($0) }
     }
 

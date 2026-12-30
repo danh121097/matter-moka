@@ -45,6 +45,16 @@ struct WritingTests {
         #expect(ReturnKey.meaning(of: enter, isShift: false, isComposing: true) == nil)
     }
 
+    @MainActor @Test func aRepeatedFileKeepsItsFirstPlaceAmongTheAttachments() throws {
+        let store = ChatStore.sample(messages: 1), channel = try #require(store.channel)
+        let desk = WritingDesk(store: store, conversation: channel)
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let first = folder.appending(path: "first.png"), second = folder.appending(path: "second.png")
+        desk.attach([first, first, second])
+        desk.attach([second, first])
+        #expect(channel.files == [first, second])
+    }
+
     @Test func aNameIsNoticedWhereItIsWritten() {
         let start = NamedStart(in: "hỏi @lin", caret: 8)
         #expect(start?.kind == .person && start?.words == "lin" && start?.range == NSRange(location: 4, length: 4))

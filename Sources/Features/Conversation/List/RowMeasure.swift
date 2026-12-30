@@ -39,12 +39,12 @@ struct RowMeasure: Sendable, Equatable {
     }
 
     /// Many rows on every core. Called off the main thread for more than a few.
-    func layouts(_ rows: [MessageRow]) -> [RowLayout] {
+    func layouts(_ rows: ArraySlice<MessageRow>) -> [RowLayout] {
         guard rows.count > 8 else { return rows.map(layout) }
         return [RowLayout](unsafeUninitializedCapacity: rows.count) { room, count in
             // Each index is written once, by one thread.
             nonisolated(unsafe) let start = room.baseAddress!
-            DispatchQueue.concurrentPerform(iterations: rows.count) { (start + $0).initialize(to: layout(rows[$0])) }
+            DispatchQueue.concurrentPerform(iterations: rows.count) { (start + $0).initialize(to: layout(rows[rows.startIndex + $0])) }
             count = rows.count
         }
     }

@@ -44,10 +44,12 @@ Rust decides what Mattermost data means: who may do what, what is unread, what a
 1. The engine reports changes. The bridge's one thread gathers them for 8 ms, one frame at 120 Hz.
 2. It makes rows: text as spans with their look, days, the New line, who starts a group. It compares them with the rows it sent before and sends only the difference.
 3. Swift decodes pictures on that same thread and hands everything to the main actor through a mailbox. However much arrives while the main actor is busy, it is one delivery.
-4. `MessageListController` lays new rows out. More than 250 at once are laid out on all cores, away from the main thread.
+4. `MessageListController` shares the initial rows with the conversation. It measures more than 250 rows off the main thread in batches, keeping heights and the layouts near the reading position. Opening or closing a thread can reuse the heights for the previous width until a message changes. This costs one more number per row and saves measuring the history again.
 5. An `NSTableView` shows them. Each row is one view that draws finished lines of text; there is no SwiftUI inside a row.
 
 A list that starts over is marked as such, so steps meant for an earlier visit to the same channel are dropped instead of applied to the wrong rows.
+
+Drafts have two queues to cross. The bridge ignores older changes for that composer until the engine reports its local saves. Each local save also advances a counter, so Swift can discard an earlier change already waiting in its mailbox. The counter lives only for that session. SQLite still compares draft timestamps across devices.
 
 ## Reading
 

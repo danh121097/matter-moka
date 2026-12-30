@@ -51,6 +51,7 @@ public final class ConversationStore: Identifiable {
     @ObservationIgnored private var seenUntil: Int64 = 0
     @ObservationIgnored private var saving: Task<Void, Never>?
     @ObservationIgnored private var savedDraft = ""
+    @ObservationIgnored private var draftRevision: UInt64 = 0
     @ObservationIgnored private var typedAt = Date.distantPast
 
     init(id: String, channelID: String, workspace: Workspace?, edits: KeptEdits) {
@@ -80,7 +81,9 @@ public final class ConversationStore: Identifiable {
     }
 
     /// A draft from another device, unless something is being written here.
-    func take(draft text: String) {
+    func take(draft text: String, revision: UInt64) {
+        guard revision >= draftRevision else { return }
+        draftRevision = revision
         if editing != nil {
             if held == savedDraft { (savedDraft, held) = (text, text) }
             return
@@ -171,7 +174,7 @@ public final class ConversationStore: Identifiable {
         files = []
         commands = ("", [])
         saving?.cancel()
-        workspace?.saveDraft(channelId: channelID, rootId: rootID, text: "")
+        persistDraft()
     }
 
     private func measureFiles() {
@@ -251,7 +254,12 @@ public final class ConversationStore: Identifiable {
         guard editing == nil else { return }
         guard draft != savedDraft else { return }
         savedDraft = draft
-        workspace?.saveDraft(channelId: channelID, rootId: rootID, text: draft)
+        persistDraft()
+    }
+
+    private func persistDraft() {
+        guard let workspace else { return }
+        draftRevision = workspace.saveDraft(channelId: channelID, rootId: rootID, text: savedDraft)
     }
 }
 
@@ -262,7 +270,12 @@ final class KeptEdits {
     /// On the way; the server may refuse it.
     private var sent: [String: String] = [:]
 
-    func keep(_ id: String, _ text: String) { kept[id] = text }
+    func keep(_ id: String, _ text: String) {
+        // A refusal of an earlier edit must not replace these newer words.
+        sent[id] = nil
+        kept[id] = text
+    }
+
     func take(_ id: String) -> String? { kept.removeValue(forKey: id) }
 
     func send(_ id: String, _ text: String) { sent[id] = text }

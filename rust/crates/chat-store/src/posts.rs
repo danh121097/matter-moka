@@ -47,7 +47,8 @@ pub const CLOCK_AHEAD_MS: i64 = 5 * 60 * 1000;
 /// WebSocket `posted` event arrives first, so a send never shows twice. A
 /// server post without one, as a channel fetch returns it, takes the place of
 /// the oldest optimistic row it matches: same channel, author, thread and
-/// text, and not written before it.
+/// text, and not written before it. A queued send must also have tried
+/// the same uploaded files.
 /// Reactions and files are taken from `metadata` and replace what was stored
 /// for the post. The channel's `since` cursor stays where it is: see
 /// [`note_seen`]. Call inside a transaction for batches.
@@ -69,7 +70,17 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
              update_at = excluded.update_at, edit_at = excluded.edit_at,
              delete_at = excluded.delete_at, kind = excluded.kind,
              message = excluded.message, reply_count = excluded.reply_count,
-             is_pinned = excluded.is_pinned, pending_post_id = excluded.pending_post_id,
+             is_pinned = excluded.is_pinned,
+             -- A channel refresh omits the client id. A retry of the same
+             -- words still needs to recognize this as a different send.
+             -- While still queued, a match by content is only a guess.
+             pending_post_id = CASE
+                 WHEN excluded.pending_post_id != '' OR posts.pending_post_id = ''
+                     THEN excluded.pending_post_id
+                 WHEN EXISTS (SELECT 1 FROM outbox WHERE pending_post_id = posts.pending_post_id
+                     AND (message != excluded.message OR file_ids != ?21 OR local_files != '[]'))
+                     THEN ''
+                 ELSE posts.pending_post_id END,
              props = excluded.props, metadata = excluded.metadata,
              touched_at = excluded.touched_at, remote_id = excluded.remote_id,
              -- Only collapsed-threads fetches carry these; others keep them.
@@ -97,9 +108,22 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
          WHERE id = pending_post_id AND channel_id = ?1 AND user_id = ?2 AND root_id = ?3
              AND message = ?4 AND create_at <= ?6
              AND NOT EXISTS (SELECT 1 FROM posts WHERE id = ?5)
+             AND NOT EXISTS (SELECT 1 FROM outbox WHERE pending_post_id = posts.id
+                 AND (attempts = 0 OR local_files != '[]' OR file_ids != ?7))
          ORDER BY create_at, rowid LIMIT 1",
     )?;
     for post in posts {
+        let file_ids;
+        let files = if post.file_ids.is_empty() && post.metadata.files.is_empty() {
+            "[]"
+        } else {
+            file_ids = if post.file_ids.is_empty() {
+                id_list(post.metadata.files.iter().map(|file| file.id.as_str()))
+            } else {
+                json(&post.file_ids)
+            };
+            &file_ids
+        };
         let matched = if post.pending_post_id.is_empty() && post.delete_at == 0 {
             optimistic
                 .query_row(
@@ -109,7 +133,8 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
                         post.root_id,
                         post.message,
                         post.id,
-                        post.create_at.saturating_add(CLOCK_AHEAD_MS)
+                        post.create_at.saturating_add(CLOCK_AHEAD_MS),
+                        files
                     ],
                     |row| row.get::<_, String>(0),
                 )
@@ -147,7 +172,8 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
             post.last_reply_at,
             id_list(post.participants.iter().map(|user| user.id.as_str())),
             post.is_following,
-            post.remote_id
+            post.remote_id,
+            files
         ])?;
         if stored == 0 {
             continue;

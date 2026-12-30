@@ -7,14 +7,15 @@ import Foundation
 @MainActor
 public final class SmallPictures {
     private static let mostAtOnce = 4
-    private let kept = NSCache<NSString, CGImage>()
+    private let kept: NSCache<NSString, CGImage>
+    private let tiles = NSHashTable<NSString>.weakObjects()
     private let fetch: (String) async -> CGImage?
     private var running = 0
     private var turns: [CheckedContinuation<Void, Never>] = []
 
-    init(fetch: @escaping (String) async -> CGImage?) {
+    init(kept: NSCache<NSString, CGImage>, fetch: @escaping (String) async -> CGImage?) {
+        self.kept = kept
         self.fetch = fetch
-        kept.totalCostLimit = 18 << 20
     }
 
     /// There at once, or `nil`.
@@ -27,14 +28,21 @@ public final class SmallPictures {
         defer { if let next = turns.popLast() { next.resume() } else { running -= 1 } }
         // Scrolled past while it waited.
         guard !Task.isCancelled else { return nil }
-        guard let whole = await fetch(id) else { return nil }
-        guard let picture = await Task.detached(priority: .userInitiated, operation: { Self.cut(whole, to: size, fromTop: fromTop) }).value else { return nil }
-        kept.setObject(picture, forKey: Self.key(id, size), cost: picture.bytesPerRow * picture.height)
+        if let picture = here(id, size) { return picture }
+        guard let whole = await fetch(id), !Task.isCancelled else { return nil }
+        guard let picture = await Task.detached(priority: .userInitiated, operation: { Self.cut(whole, to: size, fromTop: fromTop) }).value,
+              !Task.isCancelled else { return nil }
+        let key = Self.key(id, size)
+        tiles.add(key)
+        kept.setObject(picture, forKey: key, cost: picture.bytesPerRow * picture.height)
         return picture
     }
 
     /// Those on the screen stay there.
-    func forget() { kept.removeAllObjects() }
+    func forget() {
+        for key in tiles.allObjects { kept.removeObject(forKey: key) }
+        tiles.removeAllObjects()
+    }
 
     private static func key(_ id: String, _ size: CGSize) -> NSString { "\(Int(size.width))x\(Int(size.height)) \(id)" as NSString }
 

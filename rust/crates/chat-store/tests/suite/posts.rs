@@ -288,6 +288,9 @@ fn a_fetched_post_takes_the_place_of_its_optimistic_row() {
 
     // Fetching it again, then the REST response, change nothing.
     posts::insert_posts(conn, &[fetched]).unwrap();
+    // A retry of the second "ok" must still exclude the first one.
+    assert_eq!(posts::other_sends(conn, "c", 0).unwrap(), ["real-1"]);
+    assert_eq!(posts::sent_as(conn, "p-1").unwrap().unwrap().id, "real-1");
     let mut response = post("real-1", "c", 23);
     response.message = "ok".into();
     posts::replace_pending(conn, "p-1", &response).unwrap();
@@ -301,6 +304,47 @@ fn a_fetched_post_takes_the_place_of_its_optimistic_row() {
     posts::insert_posts(conn, &[theirs]).unwrap();
     let window = posts::posts_window(conn, "c", Window::Latest, 10, false).unwrap();
     assert_eq!(ids(&window), ["p-2", "p-3", "real-1", "real-9"]);
+}
+
+#[test]
+fn a_refresh_cannot_confirm_a_different_file_or_an_edited_match() {
+    use chat_store::outbox::{self, Outgoing};
+    for with_files in [true, false] {
+        let store = Store::open_in_memory().unwrap();
+        let conn = store.conn();
+        let mut optimistic = post("p-1", "c", 20);
+        optimistic.pending_post_id = "p-1".into();
+        optimistic.message = if with_files { "" } else { "ok" }.into();
+        let outgoing = Outgoing {
+            pending_post_id: optimistic.id.clone(),
+            channel_id: "c".into(),
+            message: optimistic.message.clone(),
+            attempts: 1,
+            file_ids: if with_files { vec!["a".into()] } else { vec![] },
+            ..Outgoing::default()
+        };
+        outbox::push(conn, &outgoing).unwrap();
+        posts::insert_posts(conn, &[optimistic]).unwrap();
+        let mut fetched = post("other", "c", 21);
+        fetched.message.clone_from(&outgoing.message);
+        if with_files {
+            fetched.file_ids = vec!["b".into()];
+            fetched.metadata.files = vec![file("b", "other", 21)];
+        }
+        posts::insert_posts(conn, &[fetched.clone()]).unwrap();
+        if with_files {
+            assert!(posts::post(conn, "p-1").unwrap().is_some());
+        } else {
+            fetched.message = "edited elsewhere".into();
+            fetched.update_at = 25;
+        }
+        posts::insert_posts(conn, &[fetched]).unwrap();
+        assert!(posts::sent_as(conn, "p-1").unwrap().is_none());
+        assert_eq!(
+            outbox::next(conn, "c").unwrap().unwrap().pending_post_id,
+            "p-1"
+        );
+    }
 }
 
 /// History that loads while a send waits can hold the same words, said

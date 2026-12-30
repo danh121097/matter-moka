@@ -355,14 +355,15 @@ impl Workspace {
         });
     }
 
-    pub fn save_draft(&self, channel_id: String, root_id: String, text: String) {
-        lock(&self.state).keep_draft(&channel_id, &root_id, &text);
+    pub fn save_draft(&self, channel_id: String, root_id: String, text: String) -> u64 {
+        let revision = lock(&self.state).keep_draft(&channel_id, &root_id, &text);
         self.sync.send(Command::SaveDraft {
             channel_id,
             root_id,
             message: text,
             file_ids: Vec::new(),
         });
+        revision
     }
 
     pub fn expand(&self, post_id: String) {
@@ -512,13 +513,13 @@ impl Workspace {
     }
 
     pub fn load_avatar(&self, person_id: String) {
-        let command = lock(&self.state).wants_avatar(&person_id);
-        command.into_iter().for_each(|command| self.tell(command));
+        let command = lock(&self.state).wants_avatar(person_id);
+        self.tell(command);
     }
 
     pub fn load_emoji(&self, id: String) {
-        let command = lock(&self.state).wants_emoji(&id);
-        command.into_iter().for_each(|command| self.tell(command));
+        let command = lock(&self.state).wants_emoji(id);
+        self.tell(command);
     }
 
     /// A file of the server, or a picture on the web by its address. That one comes through the

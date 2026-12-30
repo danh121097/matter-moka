@@ -297,6 +297,7 @@ pub enum CoreEvent {
         channel_id: String,
         root_id: String,
         text: String,
+        revision: u64,
     },
     /// The server's own emoji, by name.
     ServerEmoji {
@@ -318,11 +319,11 @@ pub enum CoreEvent {
     },
     Avatar {
         person_id: String,
-        bytes: Vec<u8>,
+        bytes: Option<Vec<u8>>,
     },
     Emoji {
         id: String,
-        bytes: Vec<u8>,
+        bytes: Option<Vec<u8>>,
     },
     Image {
         file_id: String,
@@ -486,6 +487,9 @@ pub(crate) struct State {
     failed: HashMap<String, HashMap<String, String>>,
     /// What is written and not sent, by channel and thread, for when the place opens.
     drafts: HashMap<(String, String), String>,
+    /// A save can overtake earlier changes in the report batch or in Swift's mailbox.
+    saving_drafts: HashMap<(String, String), usize>,
+    draft_revision: u64,
     /// Files that go with messages on their way, by pending id, and by id once the server has them.
     attached: HashMap<String, Attached>,
     uploaded: HashMap<String, Attached>,
@@ -496,7 +500,6 @@ pub(crate) struct State {
     pub saving: Vec<AccountTask>,
     opened: HashSet<String>,
     typing: HashMap<(String, String), i64>,
-    asked_pictures: HashSet<String>,
     pub focus: Option<(String, String)>,
     pub is_active: bool,
     collapsed_threads: bool,
@@ -630,11 +633,19 @@ impl State {
             channel_id: channel_id.to_owned(),
             root_id: root_id.to_owned(),
             text,
+            revision: self.draft_revision,
         })
     }
 
-    pub fn keep_draft(&mut self, channel_id: &str, root_id: &str, text: &str) {
+    pub fn keep_draft(&mut self, channel_id: &str, root_id: &str, text: &str) -> u64 {
         let place = (channel_id.to_owned(), root_id.to_owned());
+        *self.saving_drafts.entry(place.clone()).or_default() += 1;
+        self.store_draft(place, text);
+        self.draft_revision += 1;
+        self.draft_revision
+    }
+
+    fn store_draft(&mut self, place: (String, String), text: &str) {
         if text.is_empty() {
             self.drafts.remove(&place);
         } else {
@@ -796,34 +807,30 @@ impl State {
         vec![self.sidebar()]
     }
 
-    /// Asks once for a picture, and again when it changed.
-    pub fn wants_avatar(&mut self, person_id: &str) -> Option<Command> {
-        let version = self
-            .users
-            .get(person_id)
-            .map(|user| user.last_picture_update);
-        self.asked_pictures
-            .insert(format!("{person_id}/{version:?}"))
-            .then(|| Command::LoadPicture {
-                picture: Picture::Avatar,
-                id: person_id.to_owned(),
-                version,
-            })
+    /// Swift coalesces requests until the answer. It may need the same
+    /// version again after the decoded picture has left its cache.
+    pub fn wants_avatar(&self, person_id: String) -> Command {
+        Command::LoadPicture {
+            picture: Picture::Avatar,
+            version: self
+                .users
+                .get(&person_id)
+                .map(|user| user.last_picture_update),
+            id: person_id,
+        }
     }
 
-    pub fn wants_emoji(&mut self, id: &str) -> Option<Command> {
+    pub fn wants_emoji(&self, id: String) -> Command {
         let version = self
             .emoji
             .values()
             .find(|emoji| emoji.id == id)
             .map(|emoji| emoji.update_at);
-        self.asked_pictures
-            .insert(format!("{id}/{version:?}"))
-            .then(|| Command::LoadPicture {
-                picture: Picture::Emoji,
-                id: id.to_owned(),
-                version,
-            })
+        Command::LoadPicture {
+            picture: Picture::Emoji,
+            id,
+            version,
+        }
     }
 
     fn channel(&self, id: &str) -> Option<&SidebarChannel> {
@@ -1114,13 +1121,27 @@ impl State {
                     root_id,
                     draft,
                     saved_here,
-                } if !saved_here => {
+                } => {
+                    let place = (channel_id.clone(), root_id.clone());
+                    if let Some(pending) = self.saving_drafts.get_mut(&place) {
+                        if saved_here {
+                            *pending -= 1;
+                            if *pending == 0 {
+                                self.saving_drafts.remove(&place);
+                            }
+                        }
+                        continue;
+                    }
+                    if saved_here {
+                        continue;
+                    }
                     let text = draft.map_or_else(String::new, |draft| draft.message.clone());
-                    self.keep_draft(&channel_id, &root_id, &text);
+                    self.store_draft(place, &text);
                     out.events.push(CoreEvent::Draft {
                         channel_id,
                         root_id,
                         text,
+                        revision: self.draft_revision,
                     });
                 }
                 ChangeSet::Typing {
@@ -1136,33 +1157,21 @@ impl State {
                 ChangeSet::Picture {
                     picture: Picture::Avatar,
                     id,
-                    image: Some((bytes, _)),
+                    image,
                     ..
-                } => {
-                    out.events.push(CoreEvent::Avatar {
-                        person_id: id,
-                        bytes: bytes.to_vec(),
-                    });
-                }
+                } => out.events.push(CoreEvent::Avatar {
+                    person_id: id,
+                    bytes: image.map(|(bytes, _)| bytes.to_vec()),
+                }),
                 ChangeSet::Picture {
                     picture: Picture::Emoji,
                     id,
-                    image: Some((bytes, _)),
+                    image,
                     ..
-                } => {
-                    out.events.push(CoreEvent::Emoji {
-                        id,
-                        bytes: bytes.to_vec(),
-                    });
-                }
-                // Not there, or not to be had now: it may be asked for again.
-                ChangeSet::Picture {
-                    id, image: None, ..
-                } => {
-                    let asked = format!("{id}/");
-                    self.asked_pictures
-                        .retain(|picture| !picture.starts_with(&asked));
-                }
+                } => out.events.push(CoreEvent::Emoji {
+                    id,
+                    bytes: image.map(|(bytes, _)| bytes.to_vec()),
+                }),
                 ChangeSet::Image {
                     file_id,
                     size: ImageSize::Preview | ImageSize::Original,
@@ -1957,6 +1966,48 @@ fn told(error: &chat_sync::CommandError) -> Option<CoreEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_delete_waiting_in_the_report_batch_cannot_clear_a_new_save() {
+        let mut state = State::new(User::default());
+        let clear = || ChangeSet::Draft {
+            channel_id: "c".into(),
+            root_id: String::new(),
+            draft: None,
+            saved_here: false,
+        };
+        state.keep_draft("c", "", "newer");
+        let saved = ChangeSet::Draft {
+            channel_id: "c".into(),
+            root_id: String::new(),
+            draft: Some(Arc::new(chat_api::models::Draft {
+                message: "newer".into(),
+                ..Default::default()
+            })),
+            saved_here: true,
+        };
+        assert!(state.apply(vec![clear(), saved], 0).events.is_empty());
+        assert!(
+            matches!(state.draft("c", ""), Some(CoreEvent::Draft { text, .. }) if text == "newer")
+        );
+        state.apply(vec![clear()], 0);
+        assert!(state.draft("c", "").is_none());
+    }
+
+    #[test]
+    fn a_missing_avatar_finishes_the_request() {
+        let mut state = State::new(User::default());
+        let reply = ChangeSet::Picture {
+            picture: Picture::Avatar,
+            id: "person".into(),
+            version: 1,
+            image: None,
+        };
+        assert!(matches!(
+            state.apply(vec![reply], 0).events.as_slice(),
+            [CoreEvent::Avatar { person_id, bytes: None }] if person_id == "person"
+        ));
+    }
 
     #[test]
     fn a_socket_that_opens_after_the_load_leaves_the_app_online() {

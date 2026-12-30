@@ -52,9 +52,14 @@ struct SlideTests {
         }
         try await wait(200)
         let end = window.frame.width - Size.paneGap - Size.thread
-        #expect(seen.count > 3)
-        #expect(zip(seen, seen.dropFirst()).allSatisfy { $0 >= $1 - 0.5 }, "it went back: \(seen)")
-        #expect(seen.contains { $0 > end + 20 }, "it did not slide: \(seen)")
+        // With Reduce Motion it stands there at once.
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            #expect(seen.isEmpty)
+        } else {
+            #expect(seen.count > 3)
+            #expect(zip(seen, seen.dropFirst()).allSatisfy { $0 >= $1 - 0.5 }, "it went back: \(seen)")
+            #expect(seen.contains { $0 > end + 20 }, "it did not slide: \(seen)")
+        }
         #expect(try abs(left(#require(thread).host) - end) < 0.5)
         #expect(abs(list.bounds.width - (1280 - 2 * Size.paneGap - Size.sidebar - Size.thread - 2 * Size.paneGap)) < 1)
         store.closeThread()

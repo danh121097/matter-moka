@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+- Messages and files are no longer cut at the right edge on a Mac whose scroll bars always show, as with most mice
+
 ## [1.0.0] - 2026-12-30
 
 The first version, for macOS 26 or later on Apple silicon and Mattermost 9.5 or later.

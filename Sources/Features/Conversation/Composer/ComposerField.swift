@@ -38,11 +38,10 @@ struct ComposerField: NSViewRepresentable {
         view.desk = desk
         view.registerForDraggedTypes([.fileURL, .png, .tiff])
         desk.view = view
-        let scroll = NSScrollView()
+        let scroll = FloatingScrollView()
         scroll.documentView = view
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
-        scroll.scrollerStyle = .overlay
         scroll.autohidesScrollers = true
         return scroll
     }

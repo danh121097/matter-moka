@@ -37,7 +37,7 @@ struct FileLook: Equatable {
 @MainActor
 final class FileGridController: NSObject, NSCollectionViewDataSource, NSCollectionViewDelegateFlowLayout {
     private static let gap: CGFloat = 12
-    let scroll = NSScrollView()
+    let scroll = FloatingScrollView()
     let grid = NSCollectionView()
     var open: (SharedFile) -> Void = { _ in }
     var isCovered = false {

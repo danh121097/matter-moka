@@ -46,7 +46,7 @@ struct MessageListTests {
         #expect(!list.isAtEnd && list.readingPlace() == .row(key: all[20].key, offset: 0))
     }
 
-    @Test func theWayToTheEndIsRolledFromFarAway() async {
+    @Test(.enabled(if: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, "nothing rolls with Reduce Motion")) func theWayToTheEndIsRolledFromFarAway() async {
         let all = Array(rows.filter { $0.kind == .message }.suffix(250)), list = list(all)
         let window = NSWindow(contentRect: CGRect(x: -3000, y: 0, width: 700, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -67,6 +67,14 @@ struct MessageListTests {
         #expect(gap() < 2)
         // On the way, and never back.
         #expect(Set(places).count > 6 && zip(places, places.dropFirst()).allSatisfy { $0 <= $1 + 0.5 }, "\(places)")
+    }
+
+    /// With a mouse, or by its setting, macOS gives every list a bar that takes room of its own.
+    @Test func aScrollBarTakesNothingFromTheMessages() {
+        let list = list(Array(rows.suffix(100)))
+        list.scroll.scrollerStyle = .legacy
+        list.scroll.tile()
+        #expect(list.scroll.contentView.bounds.width == list.scroll.bounds.width)
     }
 
     @Test func theBarStandsCloseToTheWords() {

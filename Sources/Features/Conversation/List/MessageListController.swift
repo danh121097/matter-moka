@@ -6,7 +6,7 @@ import DesignSystem
 /// is, and stays at the end while they are there.
 @MainActor
 final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
-    let scroll = NSScrollView()
+    let scroll = FloatingScrollView()
     let table = HoverTable()
 
     /// Whether the newest message is in sight, whenever that changes.
@@ -78,7 +78,6 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         scroll.documentView = table
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
-        scroll.scrollerStyle = .overlay
         scroll.automaticallyAdjustsContentInsets = false
         scroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)

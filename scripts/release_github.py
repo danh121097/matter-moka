@@ -1,4 +1,5 @@
 """Keep release writes on the official repository and the owner's GitHub account."""
+import json
 import os
 import subprocess
 
@@ -54,10 +55,29 @@ def write_github(*args):
     return run("gh", *args, "--repo", REPO, env=owner_env(), capture=True)
 
 
-def push(refspec):
+def publish_draft(release_id, tag, filename, digest):
+    # A tag can be reused by a replacement draft. Check and publish by ID.
+    require(type(release_id) is int and release_id > 0, "Invalid draft ID.")
+    endpoint = f"repos/{REPO}/releases/{release_id}"
+    env = owner_env()
+    draft = json.loads(run("gh", "api", endpoint, env=env, capture=True))
+    assets = draft["assets"]
+    require(draft["id"] == release_id and draft["draft"] and draft["tag_name"] == tag
+            and not draft["prerelease"] and draft["author"]["login"] == OWNER
+            and len(assets) == 1 and assets[0]["state"] == "uploaded"
+            and assets[0]["name"] == filename and assets[0]["digest"] == "sha256:" + digest,
+            "Check the draft on GitHub. The release or uploaded image did not match.")
+    result = json.loads(run("gh", "api", endpoint, "--method", "PATCH",
+                            "-F", "draft=false", "-f", "make_latest=true", env=env, capture=True))
+    require(result["id"] == release_id and not result["draft"] and result["tag_name"] == tag,
+            "Check the publication status on GitHub.")
+    return result["html_url"]
+
+
+def push_tag(tag):
     check_remote()
     env = owner_env()
     # Ignore global URL rewrites and independent credential helpers on writes.
     env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
     run("git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
-        "push", "--no-follow-tags", "origin", refspec, env=env)
+        "push", "--no-follow-tags", "origin", f"refs/tags/{tag}:refs/tags/{tag}", env=env)

@@ -1,4 +1,5 @@
 """Exercise the owner CLI against a temporary Git remote and simulated GitHub."""
+import fcntl
 import hashlib
 import json
 import os
@@ -39,14 +40,25 @@ else
 fi""")
         tool(home / "gh", """
 case "$1 $2" in
-  'api user') if [[ -e $HOME/switched ]]; then echo contributor; else echo "${ACCOUNT:-danh121097}"; fi;;
-  'auth token') echo synthetic;;
+  'api user')
+    if [[ -e $HOME/switched || ${GH_TOKEN:-} == wrong ]]; then echo contributor
+    else echo "${ACCOUNT:-danh121097}"; fi;;
+  'auth token') echo "${BOUND_ACCOUNT:-synthetic}";;
   'release view')
-    if [[ $3 == --json ]]; then echo v1.0.1; else cat "$HOME/draft"; fi;;
-  'pr list') cat "$HOME/pr";;
-  'pr create') echo "$*" > "$HOME/request";;
-  'release create') echo "$*" > "$HOME/upload";;
-  'release edit') echo "$*" > "$HOME/published";;
+    if [[ $3 == --json ]]; then echo "${LATEST:-v1.0.1}"
+    else echo '{"databaseId":123,"isDraft":true}'; fi;;
+  'release create')
+    [[ " $* " == *" --draft "* && " $* " == *" --verify-tag "* ]]
+    printf changed > "$HOME/source/$4"
+    test "$(cat "$4")" = image
+    echo "$*" > "$HOME/upload";;
+  'api repos/danh121097/matter-moka/releases/123')
+    if [[ $# == 2 ]]; then cat "$HOME/draft"
+    else
+      [[ $4 == PATCH && $6 == draft=false && $8 == make_latest=true ]]
+      echo "$*" > "$HOME/published"
+      echo '{"id":123,"draft":false,"tag_name":"v'${APP_VERSION:-1.0.2}'","html_url":"done"}'
+    fi;;
   *) exit 2;;
 esac""")
         self.git("init", "-q", "-b", "main")
@@ -69,9 +81,20 @@ printf '{"packages":[{"name":"chat","version":"%s"}]}' "$v" """)
         scripts.mkdir()
         for name in ("release.py", "release_github.py", "sign-release.sh"):
             shutil.copy2(SCRIPTS / name, scripts)
-        for name in ("licences.py", "measure.sh", "check.sh"):
+        for name in ("licences.py", "check.sh"):
             tool(scripts / name, 'test -z "${CHAT_TEST_SERVER:-}"')
-        tool(scripts / "build_dmg.sh", "mkdir dist; printf image > dist/MatterMoka-1.0.2.dmg")
+        tool(scripts / "build_dmg.sh", r"""
+v=$(cat VERSION)
+test "$v" = "${APP_VERSION_EXPECTED:-1.0.2}"
+grep -Fxq "version = \"$v\"" rust/Cargo.toml
+grep -A1 'name = "chat"' rust/Cargo.lock | grep -Fxq "version = \"$v\""
+grep -A1 'name = "other"' rust/Cargo.lock | grep -Fxq 'version = "1.0.1"'
+git rev-parse HEAD > "$HOME/built"
+if [[ -n ${ADVANCE:-} ]]; then
+  git -C "$HOME/origin" update-ref refs/heads/main "$ADVANCE"
+fi
+mkdir dist
+printf image > "dist/MatterMoka-$v.dmg" """)
         tool(home / "security", """echo '1) 0123456789012345678901234567890123456789 "Matter Moka Signing"'""")
         tool(home / "hdiutil", """
 case "$1" in
@@ -95,90 +118,117 @@ if [[ $1 == --sign ]]; then
   if [[ -n ${SWITCH:-} ]]; then touch "$HOME/switched"; fi
 else
   [[ $1 == --verify && $3 == -R && $4 == *"certificate leaf"* ]]
+  if [[ $5 == *.app ]]; then test -z "${BAD_APP_SIGNATURE:-}"
+  else test -z "${BAD_IMAGE_SIGNATURE:-}"; fi
 fi""")
         self.git("add", ".")
         self.git("commit", "-qm", "initial")
         self.git("tag", "-a", "v1.0.1", "-m", "released")
         self.git("commit", "--allow-empty", "-qm", "🐛fix(chat): keep drafts")
         self.git("push", "-q", "--tags", "origin", "main")
-        (home / "pr").write_text("[]")
 
     def git(self, *args):
         return subprocess.check_output(["git", *args], text=True, cwd=self.repo, env=self.env).strip()
 
-    def invoke(self, mode, ok=True, **env):
-        result = subprocess.run(["./scripts/release.py", mode, "1.0.2"], cwd=self.repo,
+    def invoke(self, version="1.0.2", ok=True, **env):
+        result = subprocess.run(["./scripts/release.py", version], cwd=self.repo,
                                 env={**self.env, "CHAT_TEST_SERVER": "unused", **env},
                                 text=True, capture_output=True)
         self.assertEqual(result.returncode == 0, ok, result.stderr)
         return result.stderr
 
-    def merge(self):
-        self.invoke("prepare")
-        self.git("fetch", "-q", "origin")
-        self.git("merge", "--squash", "origin/release/1.0.2")
-        self.git("commit", "-qm", "release")
-        commit = self.git("rev-parse", "HEAD")
-        owner = {"login": "danh121097"}
-        (self.home / "pr").write_text(json.dumps([dict(author=owner, mergedBy=owner,
-            mergeCommit={"oid": commit}, isCrossRepository=False)]))
-        self.git("commit", "--allow-empty", "-qm", "a later change")
-        self.git("push", "-q", "origin", "main")
-        return commit
+    def draft(self, version="1.0.2", data=b"image", release_id=123):
+        digest = "sha256:" + hashlib.sha256(data).hexdigest()
+        asset = dict(name=f"MatterMoka-{version}.dmg", digest=digest, state="uploaded")
+        draft = dict(id=release_id, draft=True, prerelease=False, tag_name="v" + version,
+                     author={"login": "danh121097"}, assets=[asset])
+        (self.home / "draft").write_text(json.dumps(draft))
 
-    def test_non_owner_and_unmerged_pr_stop_before_upload(self):
-        self.assertIn("owner", self.invoke("prepare", False, ACCOUNT="contributor"))
-        self.assertIn("official", self.invoke("prepare", False, EXTRA_PUSH="yes"))
-        self.assertIn("merged", self.invoke("publish", False))
-        self.assertFalse((self.home / "request").exists())
-        self.assertFalse((self.home / "upload").exists())
+    def test_already_running_stops_before_build(self):
+        (self.repo / "plans").mkdir()
+        with (self.repo / "plans/release.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertIn("Another release", self.invoke(ok=False))
+        self.assertFalse((self.home / "built").exists())
 
-    def test_existing_tag_cannot_be_moved(self):
-        self.merge()
+    def test_non_owner_and_unexpected_destination_are_rejected(self):
+        self.assertIn("owner", self.invoke(ok=False, ACCOUNT="contributor"))
+        self.assertIn("official", self.invoke(ok=False, EXTRA_PUSH="yes"))
+        self.assertFalse((self.home / "built").exists())
+
+    def test_existing_tags_and_old_versions_stop_before_build(self):
         self.git("tag", "v1.0.2", "HEAD")
         self.git("push", "-q", "origin", "refs/tags/v1.0.2")
-        self.assertIn("different commit", self.invoke("publish", False))
-        self.assertFalse((self.home / "upload").exists())
+        self.assertIn("already exists", self.invoke(ok=False))
+        for version in ("1.0.0", "1.0.1", "01.2.3", "1.0", "1.0.2-rc1", "a/b"):
+            with self.subTest(version=version):
+                self.invoke(version, ok=False)
+        self.assertFalse((self.home / "built").exists())
 
-    def test_fork_and_other_merger_are_rejected(self):
-        self.merge()
-        path = self.home / "pr"
-        pr = json.loads(path.read_text())[0]
-        for changed in (dict(isCrossRepository=True), dict(mergedBy={"login": "other"})):
-            path.write_text(json.dumps([{**pr, **changed}]))
-            self.assertIn("merged", self.invoke("publish", False))
+    def test_dirty_or_unpublished_local_work_is_never_released(self):
+        (self.repo / "VERSION").write_text("2.0.0")
+        self.assertIn("clean main", self.invoke(ok=False))
+        self.git("commit", "-qam", "not pushed")
+        self.invoke(ok=False)
+        self.assertFalse((self.home / "built").exists())
 
     def test_signing_failures_and_account_switch_prevent_tag(self):
-        self.merge()
         for env in (dict(INTERRUPT="yes"), dict(APP_VERSION="0.9.0"), dict(FAIL_SIGN="yes"),
+                    dict(BAD_APP_SIGNATURE="yes"), dict(BAD_IMAGE_SIGNATURE="yes"),
                     dict(SWITCH="yes")):
             with self.subTest(env=env):
-                self.invoke("publish", False, **env)
+                self.invoke(ok=False, **env)
                 self.assertTrue((self.home / "detached").exists())
                 (self.home / "detached").unlink()
         self.assertFalse(self.git("ls-remote", "origin", "refs/tags/v1.0.2"))
         self.assertFalse((self.home / "upload").exists())
 
-    def test_verified_draft_targets_merge_not_latest_main(self):
-        commit = self.merge()
-        self.assertIn("keep drafts", (self.home / "request").read_text())
-        lock = (self.repo / "rust/Cargo.lock").read_text()
-        self.assertIn('name = "chat"\nversion = "1.0.2"', lock)
-        self.assertIn('name = "other"\nversion = "1.0.1"', lock)
-        digest = "sha256:" + hashlib.sha256(b"image").hexdigest()
-        asset = dict(name="MatterMoka-1.0.2.dmg", digest=digest)
-        (self.home / "draft").write_text(json.dumps(dict(isDraft=True, assets=[asset])))
-        self.invoke("publish")
-        self.assertTrue(self.git("ls-remote", "origin", "refs/tags/v1.0.2^{}").startswith(commit))
-        self.assertEqual(self.git("rev-parse", "v1.0.2^{}"), commit)
-        self.assertIn("--draft=false", (self.home / "published").read_text())
+    def test_bound_account_must_match_the_active_owner(self):
+        self.assertIn("owner", self.invoke(ok=False, BOUND_ACCOUNT="wrong"))
+        self.assertFalse(self.git("ls-remote", "origin", "refs/tags/v1.0.2"))
+
+    def test_one_command_tags_fetched_main_even_if_main_moves_during_build(self):
+        local = self.git("rev-parse", "HEAD")
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        remote = self.git("commit-tree", tree, "-p", local, "-m", "fix: recent work")
+        later = self.git("commit-tree", tree, "-p", remote, "-m", "feat: later work")
+        self.git("push", "-q", "origin", f"{remote}:refs/heads/main", f"{later}:refs/heads/topic")
+        self.draft()
+        self.invoke(ADVANCE=later)
+        self.assertEqual((self.home / "built").read_text().strip(), remote)
+        self.assertTrue(self.git("ls-remote", "origin", "refs/tags/v1.0.2^{}").startswith(remote))
+        self.assertEqual(self.git("rev-parse", "v1.0.2^{}"), remote)
+        self.assertEqual(self.git("rev-parse", "HEAD"), local)
         self.assertEqual(self.git("status", "--porcelain"), "")
+        # The upload tool has changed the public copy and verified the private one is intact.
+        self.assertEqual((self.repo / "dist/MatterMoka-1.0.2.dmg").read_bytes(), b"changed")
+        notes = (self.home / "upload").read_text()
+        self.assertIn("recent work", notes)
+        self.assertNotIn("later work", notes)
+        self.assertIn("releases/123 --method PATCH", (self.home / "published").read_text())
+        heads = self.git("ls-remote", "--heads", "origin").splitlines()
+        self.assertEqual({line.split()[1] for line in heads}, {"refs/heads/main", "refs/heads/topic"})
+        self.assertTrue(all(line.startswith(later) for line in heads))
+
+    def test_next_release_uses_last_tag_even_when_source_version_is_older(self):
+        self.git("tag", "v1.0.2")
+        self.git("commit", "--allow-empty", "-qm", "feat: a new feature")
+        self.git("push", "-q", "--tags", "origin", "main")
+        self.draft("1.1.0")
+        self.invoke("1.1.0", LATEST="v1.0.2", APP_VERSION="1.1.0", APP_VERSION_EXPECTED="1.1.0")
+        notes = (self.home / "upload").read_text()
+        self.assertIn("a new feature", notes)
+        self.assertNotIn("keep drafts", notes)
+        self.assertEqual((self.repo / "VERSION").read_text(), "1.0.1\n")
 
     def test_digest_mismatch_leaves_draft(self):
-        self.merge()
-        asset = dict(name="MatterMoka-1.0.2.dmg", digest="wrong")
-        (self.home / "draft").write_text(json.dumps(dict(isDraft=True, assets=[asset])))
-        self.assertIn("draft", self.invoke("publish", False))
+        self.draft(data=b"changed")
+        self.assertIn("draft", self.invoke(ok=False))
+        self.assertFalse((self.home / "published").exists())
+
+    def test_replaced_draft_is_never_published(self):
+        self.draft(release_id=456)
+        self.assertIn("draft", self.invoke(ok=False))
         self.assertFalse((self.home / "published").exists())
 
 

@@ -1,6 +1,6 @@
 # Changes
 
-Versions follow [Semantic Versioning](https://semver.org).
+Versions follow [Semantic Versioning](https://semver.org). See [GitHub Releases](https://github.com/danh121097/matter-moka/releases) for the latest changes and signed downloads.
 
 ## [1.0.1] - 2026-12-30
 

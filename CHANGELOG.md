@@ -2,7 +2,7 @@
 
 Versions follow [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## [1.0.1] - 2026-12-30
 
 - Messages and files are no longer cut at the right edge on a Mac whose scroll bars always show, as with most mice
 
@@ -23,4 +23,5 @@ The first version, for macOS 26 or later on Apple silicon and Mattermost 9.5 or 
 
 Not there: calls, Boards, several servers at once, SSO, updating by itself.
 
+[1.0.1]: https://github.com/danh121097/matter-moka/releases/tag/v1.0.1
 [1.0.0]: https://github.com/danh121097/matter-moka/releases/tag/v1.0.0

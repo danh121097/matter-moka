@@ -6,11 +6,14 @@ Please open an issue before a larger change. The [product design](docs/product-d
 
 ## Get it running
 
-Fork the repository on GitHub, then:
+Fork the repository on GitHub. Replace `<you>` with your username and set up your fork.
 
 ```bash
 git clone https://github.com/<you>/matter-moka.git
 cd matter-moka
+git remote add upstream https://github.com/danh121097/matter-moka.git
+git fetch upstream
+git switch --no-track -c fix/unread-count upstream/main
 ./scripts/run_local.sh release --sample   # the app with made-up messages, no server needed
 ```
 
@@ -19,21 +22,21 @@ You need Xcode 27 and [rustup](https://rustup.rs). No Apple account, certificate
 ## A pull request
 
 1. Read [AGENTS.md](AGENTS.md). Its rules hold for people as well, above all the layout and the quality bar.
-2. Cut a branch from `develop`, for example `fix/unread-count`. `main` holds what was released and takes changes only from `develop`.
+2. Use one short-lived branch per change. The example above starts `fix/unread-count` from the project's latest `main`.
 3. After a change in `rust/`, run `./scripts/build-core.sh` before `swift build`.
 4. Add the smallest test that proves the change. One for a bug has to fail without the fix.
 5. Update the doc that says how it was before.
-6. Run `./scripts/check.sh`. GitHub runs the same on your pull request, and all of it has to pass.
-7. Open the pull request against `develop`. Small ones are read sooner. It lands as one commit.
+6. Run `./scripts/check.sh` for code changes. For documentation alone, run `./scripts/check.sh names licences` and check the links and commands you changed. Report the results in the PR.
+7. Push your branch to your fork and open a pull request against `danh121097/matter-moka:main`. Follow the [review and CI steps](docs/workflow.md#github-flow). Each PR lands as one squash commit.
 
-To catch up with the project:
+To catch up before pushing your topic branch, run these commands on that branch.
 
 ```bash
-git remote add upstream https://github.com/danh121097/matter-moka.git   # once
-git fetch upstream && git rebase upstream/develop
+git fetch upstream
+git rebase upstream/main
 ```
 
-Commits follow [Conventional Commits](https://www.conventionalcommits.org) with an emoji: `✨feat(search): find files by name`.
+Give your PR a [Conventional Commits](https://www.conventionalcommits.org) title with an emoji, for example `✨feat(search): find files by name`.
 
 A new package or crate, a new permission prompt, or anything that sends data elsewhere than to the person's own server needs an issue first. Code under the GPL cannot be taken in.
 

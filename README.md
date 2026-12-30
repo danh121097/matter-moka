@@ -1,7 +1,7 @@
 # Matter Moka
 
 [![Release](https://img.shields.io/github/v/release/danh121097/matter-moka)](https://github.com/danh121097/matter-moka/releases/latest)
-[![CI](https://github.com/danh121097/matter-moka/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/danh121097/matter-moka/actions/workflows/ci.yml)
+[![PR checks](https://github.com/danh121097/matter-moka/actions/workflows/ci.yml/badge.svg?event=pull_request)](https://github.com/danh121097/matter-moka/actions/workflows/ci.yml)
 [![Licence](https://img.shields.io/github/license/danh121097/matter-moka)](LICENSE)
 ![macOS 26 or later](https://img.shields.io/badge/macOS-26%2B-blue)
 

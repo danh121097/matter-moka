@@ -47,13 +47,13 @@ The app is open all day, so every change keeps these. A review checks them, and 
 - A change goes `/app-grill` → `/app-spec` → `/app-implement` → `/app-verify` → `/app-land`; `/app-ship` runs the last four as one. The why and the steps: [docs/workflow.md](docs/workflow.md).
 - A change with no behaviour change starts at `/app-implement`.
 - Decisions go into `docs/` before the code that builds on them, as current fact with the trade-off.
-- Work on a branch `claude/<slug>` or `codex/<slug>` in its own worktree under `.claude/worktrees/`, cut from the base branch.
+- Agents use `claude/<slug>` or `codex/<slug>` in a separate worktree under `.claude/worktrees/` from the current project base. Human contributors can use their own topic branch names and checkout.
 - `plans/` always means the one in the main checkout, out of git. Tickets, notes and pictures of a change go in `plans/<slug>/`.
 
 ## Git
 
 - Commit only when the person asks, or inside a workflow skill they typed. Push only when they say push.
-- The base branch is `develop`. `main` holds what was released and takes changes only by a pull request from `develop`.
+- `main` is the default and only long-lived branch. Follow [GitHub Flow](docs/workflow.md#github-flow). Push only a topic branch and use a pull request with squash merge into `main`. Release tags identify published builds.
 - Commit format: Conventional Commits with an emoji and no AI references.
 
 ## Ask first

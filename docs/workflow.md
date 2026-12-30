@@ -2,6 +2,14 @@
 
 How a change gets from an idea to the [base branch](../AGENTS.md#git).
 
+## GitHub Flow
+
+Start each change on a short-lived branch from the latest `main`. Contributors can use a fork. Open one pull request to `main` for each change, including hotfixes and release preparation. A single review path keeps fixes and features together. A [release tag](releasing.md#a-version) identifies exactly what shipped, so `main` can be ahead of the latest download.
+
+Use the [commit format](../AGENTS.md#git) for the PR title. Review the diff and test evidence, resolve conversations and wait for **Names and licences**. GitHub runs this check on every PR. Rust and Swift run on demand via **Actions → CI → Run workflow**. Run the full suite locally for code changes and before a release.
+
+Use **Squash and merge**. The PR title becomes the default commit title. After the merge, update a clean local `main` with a fast-forward and remove the merged topic branch once its work is accounted for. Never push directly to `main`.
+
 ## Principles
 
 1. **One change, one branch, one commit on the base branch.**
@@ -19,9 +27,9 @@ How a change gets from an idea to the [base branch](../AGENTS.md#git).
 | `/app-spec` | Approves a split into parts, if any | Cuts the work into slices the person can try | `plans/<slug>/T<n>-*.md` |
 | `/app-implement` | Answers what is asked at the start | Builds each ticket, runs all checks, gets one review, fixes | Local commits, `plans/<slug>/notes.md` |
 | `/app-verify` | Answers what is still open, tries the app | Lists only what needs a person | A branch with nothing open |
-| `/app-land` | Types it | Squashes to one commit, rebases, checks, moves the base branch | One commit on the local base branch |
+| `/app-land` | Requests preparation, push or merge | Checks the topic branch and follows the PR process above for the steps authorized | A branch ready for review, or one squash commit on `main` after merge |
 
-`/app-ship <slug>` runs spec to land with questions only at the start and the end.
+`/app-ship <slug>` runs spec to land with questions only at the start and the end. Publishing a branch, opening a PR and merging it each need permission.
 
 ```mermaid
 flowchart LR

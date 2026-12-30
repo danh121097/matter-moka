@@ -1,13 +1,13 @@
 ---
 name: app-ship
-description: The person runs /app-ship <slug> after a grill, or /app-ship <small change>, to go from docs to one commit on the local base branch in one run, with questions only at the start and in one closing batch.
+description: The person runs /app-ship <slug> after a grill, or /app-ship <small change>, to go from docs to a checked topic branch ready for a squash PR.
 disable-model-invocation: true
 argument-hint: "<slug | small change> [push]"
 ---
 
 # Ship
 
-Runs [app-spec](../app-spec/SKILL.md), [app-implement](../app-implement/SKILL.md), [app-verify](../app-verify/SKILL.md) and [app-land](../app-land/SKILL.md) as one. Typing it permits every step, and a push only with the word `push`. Each skill holds its own steps; this one says what differs.
+Runs [app-spec](../app-spec/SKILL.md), [app-implement](../app-implement/SKILL.md), [app-verify](../app-verify/SKILL.md) and [app-land](../app-land/SKILL.md) as one. Typing it permits the local steps. Adding `push` permits publishing only the topic branch. Opening and merging a PR each require explicit authorization.
 
 1. **Start.** A finished grill: write the tickets. A small change with no grill passes only when all hold: one module, no sensitive area from [docs/workflow.md](../../../docs/workflow.md), no change to stored data or permissions, no new package, about one ticket. Otherwise send it to `/app-grill` and stop. For a small change, show the exact docs diff and the acceptance checks.
 2. Ask every question of spec and implement in one message, and end your turn. Nothing to ask: go on.

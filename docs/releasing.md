@@ -10,10 +10,27 @@ macOS asks for the login password. Then export **Matter Moka Signing** from Keyc
 
 ## A version
 
-1. Start a release branch from the latest `main`. Update `VERSION`, the workspace version in `rust/Cargo.toml`, the workspace entries in `rust/Cargo.lock` and `CHANGELOG.md`. Run `scripts/licences.py` after lockfile changes.
-2. Follow [GitHub Flow](workflow.md#github-flow) to squash the release PR into `main`. Record the resulting commit ID.
-3. Build from a clean checkout of that exact commit. Run `./scripts/check.sh`, `./scripts/measure.sh` and `./scripts/build_dmg.sh`. Check that the app inside `dist/MatterMoka-<version>.dmg` has the expected version, bundle ID and **Matter Moka Signing** identity.
-4. Tag that same commit `v<version>` and publish a GitHub release with the DMG, its SHA-256 and the corresponding section of `CHANGELOG.md`. A later change on `main` belongs to a later release.
+Contributors open [ordinary pull requests](../CONTRIBUTING.md#a-pull-request). Only the owner, `danh121097`, runs these commands on the signing Mac. Merging a PR never starts a release. The signing key stays in the login Keychain.
+
+Use a clean `main` checkout of the official repository, Python 3.9 or later and GitHub CLI authenticated as the owner. Both commands use a temporary local clone and run Cargo offline. Have the [build tools](development.md#prerequisites) and locked dependencies available first.
+
+Choose the next stable version. After 1.0.1, use 1.0.2 for fixes, 1.1.0 for compatible features or 2.0.0 for an incompatible change. Replace the example version in both commands.
+
+```bash
+git pull --ff-only
+./scripts/release.py prepare 1.0.2
+```
+
+This pushes `release/1.0.2` and opens a PR into `main`. Review `VERSION`, `rust/Cargo.toml`, the workspace versions in `rust/Cargo.lock` and the changelog drafted from commit titles. Edit the notes in `CHANGELOG.md` on that branch as needed. [Squash merge](workflow.md#github-flow) the owner’s PR when ready.
+
+```bash
+git pull --ff-only
+./scripts/release.py publish 1.0.2
+```
+
+This runs the checks, sample performance measurement and DMG build at the exact squash commit. It verifies the app version and **Matter Moka Signing** certificate, signs the image and saves it in `dist/`. It pushes the version tag and uploads the DMG to a draft. The release goes public only after the uploaded SHA-256 matches the local file. A later change on `main` belongs to a later release.
+
+If publication stops, inspect the tag, local image and any draft before retrying. Keep a verified image safe. The command will not overwrite it or move an existing tag. If a draft already exists, check its asset and digest against the local image before finishing it on GitHub.
 
 ## On another Mac
 

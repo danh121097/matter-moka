@@ -1,5 +1,10 @@
 # Matter Moka
 
+[![Release](https://img.shields.io/github/v/release/danh121097/matter-moka)](https://github.com/danh121097/matter-moka/releases/latest)
+[![Check](https://github.com/danh121097/matter-moka/actions/workflows/check.yml/badge.svg?branch=develop)](https://github.com/danh121097/matter-moka/actions/workflows/check.yml)
+[![Licence](https://img.shields.io/github/license/danh121097/matter-moka)](LICENSE)
+![macOS 26 or later](https://img.shields.io/badge/macOS-26%2B-blue)
+
 A native [Mattermost](https://mattermost.com) client for macOS. The network, storage and rules are in Rust, the screens in SwiftUI and AppKit. There is no web view in it: it is made to be light, to open at once and to scroll without a stutter.
 
 ![A channel in the dark theme](docs/images/channel-dark.jpg)
@@ -19,7 +24,7 @@ A native [Mattermost](https://mattermost.com) client for macOS. The network, sto
 
 ## Install
 
-1. Open `MatterMoka-<version>.dmg` and drag Matter Moka into **Applications**.
+1. Download `MatterMoka-<version>.dmg` from the [latest release](https://github.com/danh121097/matter-moka/releases/latest), open it and drag Matter Moka into **Applications**.
 2. Open it. macOS refuses, because the app is not registered with Apple.
 3. In **System Settings › Privacy & Security**, scroll down and click **Open Anyway**. This is asked once.
 4. Type the address of your server, then your email or username and your password.

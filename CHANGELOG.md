@@ -1,5 +1,22 @@
 # Changes
 
-## 1.0.0
+Versions follow [Semantic Versioning](https://semver.org).
 
-The first version. What it does is in the [README](README.md#what-works-now).
+## [1.0.0] - 2026-12-30
+
+The first version, for macOS 26 or later on Apple silicon and Mattermost 9.5 or later.
+
+- Channels, direct messages and groups, with sections, unread counts, favourites and mute
+- Messages with Markdown, code, tables, reactions, link previews, pictures, films and files; editing, replying, copying marked words
+- Threads, saved messages, pins, the files of a channel
+- ⌘K for people, channels and commands; search in one channel or in all
+- Browsing, joining and making channels, and managing their members
+- Buttons, menus and forms of bots
+- Drafts and unsent messages survive a quit and a lost connection
+- Rows or bubbles, light and dark, 24 themes and your own
+- Notifications by your Mattermost settings, status, do not disturb
+- Profile, password, two-step sign-in, signed-in devices
+
+Not there: calls, Boards, several servers at once, SSO, updating by itself.
+
+[1.0.0]: https://github.com/danh121097/matter-moka/releases/tag/v1.0.0

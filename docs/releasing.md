@@ -12,6 +12,7 @@ macOS asks for the login password. Then export **Matter Moka Signing** from Keyc
 
 1. Change `VERSION`, the version in `rust/Cargo.toml` and `CHANGELOG.md`. Run `./scripts/check.sh` and `./scripts/measure.sh`.
 2. `./scripts/build_dmg.sh` gives `dist/MatterMoka-<version>.dmg`.
+3. A pull request from `develop` to `main`. Once it is merged, tag the merge `v<version>` and make a release of it with the DMG, its SHA-256 and the part of `CHANGELOG.md`.
 
 ## On another Mac
 

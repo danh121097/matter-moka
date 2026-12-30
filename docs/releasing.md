@@ -10,10 +10,23 @@ macOS asks for the login password. Then export **Matter Moka Signing** from Keyc
 
 ## A version
 
-1. Start a release branch from the latest `main`. Update `VERSION`, the workspace version in `rust/Cargo.toml`, the workspace entries in `rust/Cargo.lock` and `CHANGELOG.md`. Run `scripts/licences.py` after lockfile changes.
-2. Follow [GitHub Flow](workflow.md#github-flow) to squash the release PR into `main`. Record the resulting commit ID.
-3. Build from a clean checkout of that exact commit. Run `./scripts/check.sh`, `./scripts/measure.sh` and `./scripts/build_dmg.sh`. Check that the app inside `dist/MatterMoka-<version>.dmg` has the expected version, bundle ID and **Matter Moka Signing** identity.
-4. Tag that same commit `v<version>` and publish a GitHub release with the DMG, its SHA-256 and the corresponding section of `CHANGELOG.md`. A later change on `main` belongs to a later release.
+Contributors open [ordinary pull requests](../CONTRIBUTING.md#a-pull-request). Only the owner, `danh121097`, publishes from the signing Mac. Merging a PR never starts a release. The signing key stays in the login Keychain.
+
+Use a clean `main` checkout of the official repository, Python 3.9 or later and GitHub CLI authenticated as the owner. Have the [build tools](development.md#prerequisites) and locked dependencies available first. Cargo runs offline.
+
+Choose a new stable version and run the command once. After 1.0.1, use 1.0.2 for fixes, 1.1.0 for compatible features or 2.0.0 for an incompatible change.
+
+```bash
+./scripts/release.py 1.0.2
+```
+
+The command takes a snapshot of GitHub’s `main` in a temporary clone. A clean local branch may be behind, but unpublished local commits stop the release. The tag identifies the snapshot even if another PR lands during the build.
+
+The version argument sets the app and Rust versions in the temporary clone. The tracked `VERSION` and Cargo files keep their development defaults, including in source archives. For published versions and notes, see [GitHub Releases](https://github.com/danh121097/matter-moka/releases). The command creates no release branch, commit or PR.
+
+It runs the checks, builds the DMG, verifies the app version and **Matter Moka Signing** certificate, signs the image and saves it in `dist/`. It pushes only the version tag and uploads the DMG to a draft with commit titles since the last release. The release goes public only after the uploaded SHA-256 matches the local file. Run [performance measurements](development.md#performance) separately when needed.
+
+If publication stops, inspect the tag, local image and any draft before retrying. Keep a verified image safe. The command will not overwrite it or move an existing tag. If a draft already exists, check its asset and digest against the local image before finishing it on GitHub.
 
 ## On another Mac
 

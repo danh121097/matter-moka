@@ -4,7 +4,7 @@ How a change gets from an idea to the [base branch](../AGENTS.md#git).
 
 ## GitHub Flow
 
-Start each change on a short-lived branch from the latest `main`. Contributors can use a fork. Open one pull request to `main` for each change, including hotfixes and release preparation. A single review path keeps fixes and features together. A [release tag](releasing.md#a-version) identifies exactly what shipped, so `main` can be ahead of the latest download.
+Start each change on a short-lived branch from the latest `main`. Contributors can use a fork. Open one pull request to `main` for each change, including hotfixes. The owner [publishes a tagged snapshot](releasing.md#a-version) of `main` with one local command. Later changes on `main` can be ahead of the latest download.
 
 Use the [commit format](../AGENTS.md#git) for the PR title. Review the diff and test evidence, resolve conversations and wait for **Names and licences**. GitHub runs this check on every PR. Rust and Swift run on demand via **Actions → CI → Run workflow**. Run the full suite locally for code changes and before a release.
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Every check: names, licences, Rust lints and tests, Swift tests. Prints the full log of what failed.
+# Usage: check.sh [names] [licences] [rust] [swift]; all of them without an argument.
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOGS="$(mktemp -d)"
@@ -12,7 +13,11 @@ run_rust() { cd "$ROOT/rust" && cargo clippy -q -p chat-bridge --all-targets -- 
 # The Swift tests link the core, so it is built first.
 run_swift() { "$ROOT/scripts/build-core.sh" && swift test --package-path "$ROOT" --explicit-target-dependency-import-check error; }
 
-CHECKS=(names licences rust swift)
+CHECKS=("$@")
+[[ "$#" -gt 0 ]] || CHECKS=(names licences rust swift)
+for check in "${CHECKS[@]}"; do
+  declare -F "run_$check" >/dev/null || { echo "unknown check: $check" >&2; exit 2; }
+done
 PIDS=()
 for check in "${CHECKS[@]}"; do
   "run_$check" >"$LOGS/$check" 2>&1 &

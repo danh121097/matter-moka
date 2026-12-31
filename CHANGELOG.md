@@ -2,6 +2,13 @@
 
 Versions follow [Semantic Versioning](https://semver.org). See [GitHub Releases](https://github.com/danh121097/matter-moka/releases) for the latest changes and signed downloads.
 
+## [1.0.2] - 2026-12-31
+
+- 🚀perf(macOS): streamline message lists and fix sync races (#6)
+- 🛠build(release): update versions through a protected squash PR (#5)
+- 🛠build(release): publish a main snapshot with one local command (#4)
+- ♻️chore(repo): use squash pull requests into main
+
 ## [1.0.1] - 2026-12-30
 
 - Messages and files are no longer cut at the right edge on a Mac whose scroll bars always show, as with most mice
@@ -25,3 +32,4 @@ Not there: calls, Boards, several servers at once, SSO, updating by itself.
 
 [1.0.1]: https://github.com/danh121097/matter-moka/releases/tag/v1.0.1
 [1.0.0]: https://github.com/danh121097/matter-moka/releases/tag/v1.0.0
+[1.0.2]: https://github.com/danh121097/matter-moka/releases/tag/v1.0.2

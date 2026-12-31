@@ -361,7 +361,7 @@ dependencies = [
 
 [[package]]
 name = "chat-api"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "bytes",
  "flate2",
@@ -387,7 +387,7 @@ dependencies = [
 
 [[package]]
 name = "chat-bridge"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "async-channel",
  "chat-api",
@@ -411,7 +411,7 @@ dependencies = [
 
 [[package]]
 name = "chat-markdown"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "insta",
  "markdown",
@@ -422,7 +422,7 @@ dependencies = [
 
 [[package]]
 name = "chat-model"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "chat-api",
  "chat-markdown",
@@ -437,14 +437,14 @@ dependencies = [
 
 [[package]]
 name = "chat-notify"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "chat-markdown",
 ]
 
 [[package]]
 name = "chat-store"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "chat-api",
  "chat-model",
@@ -460,7 +460,7 @@ dependencies = [
 
 [[package]]
 name = "chat-sync"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "async-channel",
  "block2",

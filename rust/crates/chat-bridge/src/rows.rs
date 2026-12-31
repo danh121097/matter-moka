@@ -1,5 +1,6 @@
 //! A conversation's messages as rows: who stands above which, where a day begins, what is new.
 
+use std::borrow::Borrow;
 use std::collections::HashMap;
 
 use chat_api::models::{Post, User};
@@ -135,16 +136,47 @@ pub(crate) struct Context<'a> {
     pub is_thread: bool,
 }
 
-pub(crate) fn rows(posts: &[Post], context: &Context<'_>) -> Vec<MessageRow> {
-    let mut out: Vec<MessageRow> = Vec::with_capacity(posts.len() + 8);
+/// A channel needs just the previous post to group messages. A thread
+/// also counts the replies before placing the line under its root.
+pub(crate) fn rows<P: Borrow<Post>>(
+    posts: impl Iterator<Item = P> + Clone,
+    context: &Context<'_>,
+) -> Vec<MessageRow> {
+    make_rows(posts, context, None)
+}
+
+/// Once the next row has decided whether the previous group ended, all
+/// earlier rows can cross the bridge without retaining the whole history.
+pub(crate) fn make_rows<P: Borrow<Post>>(
+    posts: impl Iterator<Item = P> + Clone,
+    context: &Context<'_>,
+    deliver: Option<&dyn Fn(Vec<MessageRow>)>,
+) -> Vec<MessageRow> {
+    const BATCH: usize = 256;
+    let count = if deliver.is_some() {
+        posts.size_hint().0.min(BATCH)
+    } else {
+        posts.size_hint().0
+    };
+    // Leave room for day separators even in a long history. A ninth
+    // separator used to double the allocation for the whole window.
+    let mut out: Vec<MessageRow> = Vec::with_capacity(count + 8 + count / 64);
     let mut day = None;
     let mut is_new_marked = false;
-    let mut before: Option<&Post> = None;
-    let answers = posts
-        .iter()
-        .filter(|post| post.delete_at == 0 && !post.root_id.is_empty())
-        .count();
-    for post in posts.iter().filter(|post| post.delete_at == 0) {
+    let mut before: Option<P> = None;
+    let answers = if context.is_thread {
+        posts
+            .clone()
+            .filter(|post| post.borrow().delete_at == 0 && !post.borrow().root_id.is_empty())
+            .count()
+    } else {
+        0
+    };
+    for item in posts {
+        let post = item.borrow();
+        if post.delete_at != 0 {
+            continue;
+        }
         let is_root = context.is_thread && post.root_id.is_empty();
         let date = jiff::Timestamp::from_millisecond(post.create_at)
             .map(|time| context.zone.to_datetime(time).date())
@@ -179,12 +211,19 @@ pub(crate) fn rows(posts: &[Post], context: &Context<'_>) -> Vec<MessageRow> {
             });
         }
         let mut row = message(post, context);
-        row.starts_group =
-            row.kind == RowKind::Notice || !before.is_some_and(|before| joins(before, post));
+        row.starts_group = row.kind == RowKind::Notice
+            || !before
+                .as_ref()
+                .is_some_and(|before| joins(before.borrow(), post));
         if row.starts_group {
             end_group(&mut out);
         }
-        before = (row.kind == RowKind::Message && !is_root).then_some(post);
+        if out.len() >= BATCH
+            && let Some(deliver) = deliver
+        {
+            deliver(std::mem::replace(&mut out, Vec::with_capacity(BATCH + 2)));
+        }
+        let may_join = row.kind == RowKind::Message && !is_root;
         row.is_root = is_root;
         out.push(row);
         if is_root && answers > 0 {
@@ -201,6 +240,7 @@ pub(crate) fn rows(posts: &[Post], context: &Context<'_>) -> Vec<MessageRow> {
                 ..Default::default()
             });
         }
+        before = may_join.then_some(item);
     }
     end_group(&mut out);
     out
@@ -428,7 +468,7 @@ mod tests {
         failed: &HashMap<String, String>,
     ) -> Vec<MessageRow> {
         rows(
-            posts,
+            posts.iter(),
             &Context {
                 me: "me",
                 users: &HashMap::new(),

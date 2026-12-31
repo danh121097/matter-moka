@@ -45,6 +45,7 @@ public struct BoardPage: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .pane()
+        .onDisappear(perform: talk.stopListening)
         .sheet(item: $shown) { PersonCard(store: store, person: $0) }
         .quickLookPreview($opener.shown, in: opener.all)
         .popover(isPresented: .init { talk.asked != nil } set: { if !$0 { talk.asked = nil } }, attachmentAnchor: .rect(.rect((talk.asked?.place ?? .zero).offsetBy(dx: 0, dy: Size.header))), arrowEdge: .trailing) {
@@ -123,6 +124,7 @@ public struct BoardPage: View {
                 note(nothing.symbol, nothing.title, nothing.about)
             } else {
                 MessageList(conversation: list, style: .rows, pictures: store.pictures, talk: talk, cover: ListCover(), marks: WordMarks.words(of: board.words))
+                    .overlay { ReactionPreview(talk: talk, pictures: store.pictures) }
                     .id(ObjectIdentifier(list))
                     .onAppear {
                         talk.act = act

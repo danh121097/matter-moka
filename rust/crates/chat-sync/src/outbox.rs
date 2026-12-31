@@ -63,8 +63,8 @@ pub(crate) fn queue(
 }
 
 /// The server has the post: replace the optimistic row and drop the send.
-/// When the WebSocket `posted` got here first, the row is already replaced
-/// and counted, and this only drops the send.
+/// A fetch can store the post while the send is still queued. A WebSocket
+/// echo with its pending id has already cleared it and published `Sent`.
 pub(crate) fn confirm(
     conn: &Connection,
     pending_post_id: &str,
@@ -73,6 +73,23 @@ pub(crate) fn confirm(
     dirty: &mut Dirty,
 ) -> Result<(), StoreError> {
     let counted = posts::exists(conn, &post.id)?;
+    if counted {
+        // Replaying the creation snapshot would undo later replies and
+        // reactions. Only the file details may still be missing from the echo.
+        if !post.metadata.files.is_empty()
+            && post.delete_at == 0
+            && let Some(stored) = posts::post(conn, &post.id)?
+            && stored.delete_at == 0
+            && stored.update_at <= post.update_at
+            && stored.metadata.files.is_empty()
+        {
+            posts::upsert_files(conn, &post.metadata.files)?;
+            crate::events::touch_posts(post, dirty);
+        }
+        if outbox::get(conn, pending_post_id)?.is_none() {
+            return Ok(());
+        }
+    }
     posts::replace_pending(conn, pending_post_id, post)?;
     outbox::remove(conn, pending_post_id)?;
     dirty.direct.push(crate::ChangeSet::Sent {
@@ -524,6 +541,103 @@ mod tests {
         assert_eq!(root.participants[0].id, ME);
     }
 
+    fn queue_send(conn: &Connection, dirty: &mut Dirty) {
+        let outgoing = Outgoing {
+            pending_post_id: "me:1".into(),
+            channel_id: "c".into(),
+            message: "hello".into(),
+            created_at: 1,
+            ..Outgoing::default()
+        };
+        queue(conn, &outgoing, ME, dirty).unwrap();
+    }
+
+    fn reply_and_react(conn: &Connection) {
+        assert!(posts::add_replies(conn, "server", 1).unwrap());
+        let reaction = chat_api::models::Reaction {
+            post_id: "server".into(),
+            user_id: "other".into(),
+            emoji_name: "wave".into(),
+            create_at: 115,
+        };
+        assert!(posts::add_reaction(conn, &reaction).unwrap());
+    }
+
+    fn echo(conn: &Connection, dirty: &mut Dirty) {
+        let event = WsEvent::Posted(Box::new(Posted {
+            post: server_post(),
+            ..Posted::default()
+        }));
+        events::apply(conn, event, Some(ME), dirty, &mut Vec::new()).unwrap();
+    }
+
+    fn response_with_file() -> Post {
+        let mut response = server_post();
+        // Only REST carries the details of the uploaded file.
+        response.metadata.files.push(chat_api::models::FileInfo {
+            id: "file".into(),
+            post_id: response.id.clone(),
+            ..Default::default()
+        });
+        response
+    }
+
+    #[test]
+    fn a_late_confirmation_does_not_restore_a_file_removed_by_an_edit() {
+        let store = setup();
+        let conn = store.conn();
+        let mut dirty = Dirty::default();
+        queue_send(conn, &mut dirty);
+        echo(conn, &mut dirty);
+        let edited = Post {
+            update_at: 120,
+            message: "without the attachment".into(),
+            ..server_post()
+        };
+        posts::insert_posts(conn, &[edited]).unwrap();
+
+        confirm(conn, "me:1", &response_with_file(), Some(ME), &mut dirty).unwrap();
+        let row = posts::post(conn, "server").unwrap().unwrap();
+        assert!(row.metadata.files.is_empty());
+        assert_eq!(row.message, "without the attachment");
+    }
+
+    /// A fetch can bring the post without its pending id. The response
+    /// must still replace the optimistic row and tell the app it was sent.
+    #[test]
+    fn an_already_cached_post_still_confirms_a_queued_send() {
+        for attempted in [true, false] {
+            let store = setup();
+            let conn = store.conn();
+            let mut dirty = Dirty::default();
+            queue_send(conn, &mut dirty);
+            if attempted {
+                outbox::attempt(conn, "me:1").unwrap();
+            }
+            let fetched = Post {
+                pending_post_id: String::new(),
+                ..server_post()
+            };
+            posts::insert_posts(conn, &[fetched]).unwrap();
+            assert_eq!(posts::exists(conn, "me:1").unwrap(), !attempted);
+            echo(conn, &mut dirty);
+            reply_and_react(conn);
+            assert!(outbox::get(conn, "me:1").unwrap().is_some());
+
+            confirm(conn, "me:1", &server_post(), Some(ME), &mut dirty).unwrap();
+            assert!(outbox::get(conn, "me:1").unwrap().is_none());
+            assert!(!posts::exists(conn, "me:1").unwrap());
+            let row = posts::sent_as(conn, "me:1").unwrap().unwrap();
+            assert_eq!(row.id, "server");
+            assert_eq!((row.reply_count, row.metadata.reactions.len()), (1, 1));
+            assert!(matches!(
+                dirty.direct.as_slice(),
+                [crate::ChangeSet::Sent { pending_post_id, post_id }]
+                    if pending_post_id == "me:1" && post_id == "server"
+            ));
+        }
+    }
+
     /// However the REST response and any number of `posted` echoes
     /// interleave, one row remains, under the server's id, counted once.
     #[test]
@@ -532,24 +646,19 @@ mod tests {
             let store = setup();
             let conn = store.conn();
             let mut dirty = Dirty::default();
-            let outgoing = Outgoing {
-                pending_post_id: "me:1".into(),
-                channel_id: "c".into(),
-                message: "hello".into(),
-                created_at: 1,
-                ..Outgoing::default()
-            };
-            queue(conn, &outgoing, ME, &mut dirty).unwrap();
+            queue_send(conn, &mut dirty);
+            let response = response_with_file();
             for step in 0..=echoes {
                 if step == rest_at {
-                    confirm(conn, "me:1", &server_post(), Some(ME), &mut dirty).unwrap();
+                    dirty.channels.clear();
+                    confirm(conn, "me:1", &response, Some(ME), &mut dirty).unwrap();
+                    assert!(dirty.channels.contains("c"), "show the uploaded file");
+                } else {
+                    echo(conn, &mut dirty);
                 }
-                if step < echoes {
-                    let event = WsEvent::Posted(Box::new(Posted {
-                        post: server_post(),
-                        ..Posted::default()
-                    }));
-                    events::apply(conn, event, Some(ME), &mut dirty, &mut Vec::new()).unwrap();
+                if step == 0 {
+                    // Replies and reactions do not change the post's version.
+                    reply_and_react(conn);
                 }
             }
             let ids: Vec<String> = conn
@@ -561,6 +670,21 @@ mod tests {
                 .unwrap();
             let case = format!("{echoes} echoes, the response after {rest_at}");
             assert_eq!(ids, ["server"], "{case}");
+            let row = posts::post(conn, "server").unwrap().unwrap();
+            let sent = dirty
+                .direct
+                .iter()
+                .filter(|c| matches!(c, crate::ChangeSet::Sent { .. }))
+                .count();
+            assert_eq!(
+                (row.reply_count, row.metadata.reactions.len(), sent),
+                (1, 1, 1),
+                "{case}"
+            );
+            assert!(
+                matches!(row.metadata.files.as_slice(), [file] if file.id == "file"),
+                "{case}"
+            );
             assert!(outbox::get(conn, "me:1").unwrap().is_none(), "{case}");
             let channel = sidebar::channel(conn, "c").unwrap().unwrap();
             let member = sidebar::channel_member(conn, "c", ME).unwrap().unwrap();

@@ -38,7 +38,8 @@ public enum Size {
 public enum Movement {
     public static let press = Animation.spring(response: 0.25, dampingFraction: 0.6)
     public static let morph = Animation.spring(response: 0.42, dampingFraction: 0.86)
-    public static let quick = Animation.easeInOut(duration: 0.18)
+    package static let quickDuration = 0.18
+    public static let quick = Animation.easeInOut(duration: quickDuration)
     /// A plate that goes from one choice to the next, and pages that turn.
     public static let glide = Animation.timingCurve(0.16, 1, 0.3, 1, duration: 0.32)
 }

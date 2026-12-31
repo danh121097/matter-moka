@@ -36,18 +36,12 @@ struct ChatScreen: View {
     @AppStorage(Preferences.sidebarWidth) private var sidebarWidth = Double(Size.sidebar)
     @AppStorage(Preferences.threadWidth) private var threadWidth = Double(Size.thread)
     @State private var isSigningOut = false
-    /// The thread on screen. It is there before it slides in, and until it has slid out.
-    @State private var shownThread: ConversationStore?
     /// The thread is in its place, and not out of sight beside the window.
     @State private var isThreadIn = false
-    /// Counts what the thread was asked to do, so that only the last has a say.
-    @State private var threadTurn = 0
     @State private var isSidebarIn = UserDefaults.standard.object(forKey: Preferences.showsSidebar) as? Bool ?? true
     @AppStorage(Preferences.showsSidebar) private var showsSidebar = true
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var wantsThread: Bool { store.thread != nil && model.settings == nil }
 
     var body: some View {
         GeometryReader { space in screen(width: space.size.width) }
@@ -66,7 +60,7 @@ struct ChatScreen: View {
             .environment(\.leadingRoom, isSidebarIn ? 0 : 70)
             .padding(.leading, left)
             .padding(.trailing, right)
-            .overlay(alignment: .trailing) { threadPane(width: thread) }
+            .overlay(alignment: .trailing) { ThreadPane(store: store, model: model, width: thread, isThreadIn: $isThreadIn) }
             .overlay(alignment: .leading) { sidebarPane(width: sidebar) }
             .overlay(alignment: .leading) {
                 if isSidebarIn { PaneHandle(width: $sidebarWidth, first: Size.sidebar, range: Size.sidebar...mostSidebar).offset(x: sidebar) }
@@ -94,7 +88,6 @@ struct ChatScreen: View {
         .onChange(of: store.hasSidebar, initial: true) { openLastChannel() }
         .onChange(of: store.team) { openLastChannel() }
         .onChange(of: showsSidebar) { moveSidebar() }
-        .onChange(of: wantsThread ? store.thread?.id : nil, initial: true) { moveThread() }
         .onChange(of: store.channel?.id) {
             if let id = store.channel?.id { lastChannel = id }
         }
@@ -161,36 +154,6 @@ struct ChatScreen: View {
 
     private func moveSidebar() { Slide.run(isStill: reduceMotion) { isSidebarIn = showsSidebar } }
 
-    @ViewBuilder private func threadPane(width: CGFloat) -> some View {
-        if let thread = shownThread {
-            Sliding(offset: isThreadIn ? 0 : width + 2 * Size.paneGap) {
-                ConversationPane(store: store, conversation: thread, channel: store.row(of: thread.channelID)).id(thread.id)
-            }
-            .frame(width: width)
-            .environment(\.paneWidth, width)
-        }
-    }
-
-    /// The pane is made out of sight first, with what this Mac has of the thread, and then slides in.
-    private func moveThread() {
-        let isOpening = wantsThread
-        threadTurn += 1
-        let turn = threadTurn
-        if isOpening { shownThread = store.thread }
-        guard isThreadIn != isOpening else {
-            // Closed before it began to move.
-            if !isOpening { shownThread = nil }
-            return
-        }
-        Task {
-            for wait in 0..<5 where wait == 0 || isOpening && shownThread?.isReady == false { try? await Task.sleep(for: .milliseconds(16)) }
-            guard turn == threadTurn else { return }
-            Slide.run(isStill: reduceMotion) { isThreadIn = isOpening } done: { _ in
-                if turn == threadTurn, !isOpening { shownThread = nil }
-            }
-        }
-    }
-
     /// Where the person was, or the first channel there is.
     private func openLastChannel() {
         guard store.hasSidebar, store.channel == nil, store.board == nil else { return }
@@ -213,5 +176,67 @@ struct ChatScreen: View {
             }
         }
         .moves(Movement.morph, value: store.told)
+    }
+}
+
+/// Only the pane itself observes the thread being prepared or removed.
+/// The other panes need to update when the space it takes changes.
+private struct ThreadPane: View {
+    let store: ChatStore
+    let model: AppModel
+    let width: CGFloat
+    @Binding var isThreadIn: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The thread on screen. It is there before it slides in, and until it has slid out.
+    @State private var shownThread: ConversationStore?
+    /// Counts what the thread was asked to do, so that only the last has a say.
+    @State private var threadTurn = 0
+
+    private var wantsThread: Bool { store.thread != nil && model.settings == nil }
+
+    var body: some View {
+        ZStack {
+            if let thread = shownThread {
+                ThreadContent(store: store, thread: thread, width: width, isThreadIn: isThreadIn)
+            }
+        }
+        .onChange(of: wantsThread ? store.thread?.id : nil, initial: true) { moveThread() }
+    }
+
+    /// The pane is made out of sight first, with what this Mac has of the thread, and then slides in.
+    private func moveThread() {
+        let isOpening = wantsThread
+        threadTurn += 1
+        let turn = threadTurn
+        if isOpening { shownThread = store.thread }
+        guard isThreadIn != isOpening else {
+            // Closed before it began to move.
+            if !isOpening { shownThread = nil }
+            return
+        }
+        Task {
+            for wait in 0..<5 where wait == 0 || isOpening && shownThread?.isReady == false { try? await Task.sleep(for: .milliseconds(16)) }
+            guard turn == threadTurn else { return }
+            Slide.run(isStill: reduceMotion) { isThreadIn = isOpening } done: { _ in
+                if turn == threadTurn, !isOpening { shownThread = nil }
+            }
+        }
+    }
+}
+
+/// Changing the requested thread does not change what the moving pane displays
+/// until its offset or its actual conversation changes.
+private struct ThreadContent: View {
+    let store: ChatStore
+    let thread: ConversationStore
+    let width: CGFloat
+    let isThreadIn: Bool
+
+    var body: some View {
+        Sliding(offset: isThreadIn ? 0 : width + 2 * Size.paneGap) {
+            ConversationPane(store: store, conversation: thread, channel: store.row(of: thread.channelID)).id(thread.id)
+        }
+        .frame(width: width)
+        .environment(\.paneWidth, width)
     }
 }

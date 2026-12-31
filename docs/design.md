@@ -83,6 +83,8 @@ The page of files keeps small pictures cut to the tile (`SmallPictures`, up to 1
 
 The bar over a message stands at its top, close behind the words, and before one's own bubble. Over a long message it comes along when the pointer is further than 120 points away.
 
+Menu lines, account controls and quick reactions light up under the pointer. A reaction on a message lights up at once. After a short pause a small glass card shows its emoji, the names available and how many more people reacted. It stays inside the list and flips below the reaction when there is too little room above. It lets clicks through and leaves when the list scrolls.
+
 ⌘K is one box of real glass in the middle of the messages, as are the panels for people and channels. Nothing behind it is darkened. It takes the cursor and Escape before anything else. It shows the last places until something is typed. Tab goes into the chosen one, and what is typed then is searched in its messages; the open conversation can be searched without that. A file that is still loading has light passing over its place (`Skeleton`), and fades in when it is there. The form to sign in is dark for everybody, and pieces of a chat go round behind it: a message, reactions, a file, some code. They are flat pictures drawn once from views, and Core Animation moves them at 30 frames a second, only while the window can be seen. The form has no box around it: a logo, a title, the fields and one white button stand on the ground itself, which is darkest there. `--sample sign-in` opens it without signing out.
 
 The dot on a face is full for somebody who is here, away or busy, and a ring for somebody who is not, so that colour alone does not have to tell.

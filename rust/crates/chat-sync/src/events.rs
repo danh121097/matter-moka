@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use chat_api::models::{Channel, Post, Preference, Status};
+use chat_api::models::{Channel, Draft, Post, Preference, Status};
 use chat_api::ws::WsEvent;
 use chat_store::sidebar::{self, NewPost};
 use chat_store::{StoreError, outbox, posts};
@@ -45,6 +45,24 @@ fn stats_change(channel_id: String, fetches: &mut Vec<Fetch>) {
     if !fetches.contains(&fetch) {
         fetches.push(fetch);
     }
+}
+
+/// Snapshots and live events must agree on what reaches the composer.
+pub(crate) fn apply_draft(
+    conn: &Connection,
+    draft: Draft,
+    dirty: &mut Dirty,
+) -> Result<(), StoreError> {
+    if posts::upsert_draft(conn, &draft)? {
+        let stored = posts::draft(conn, &draft.channel_id, &draft.root_id)?;
+        dirty.direct.push(ChangeSet::Draft {
+            channel_id: draft.channel_id,
+            root_id: draft.root_id,
+            draft: stored.map(Arc::new),
+            saved_here: false,
+        });
+    }
+    Ok(())
 }
 
 /// Applies one event. `me` is the signed-in user's id, once known.
@@ -437,30 +455,16 @@ pub(crate) fn apply(
             }
         }
         WsEvent::DraftCreated(draft) | WsEvent::DraftUpdated(draft) => {
-            posts::upsert_draft(conn, &draft)?;
-            let stored = posts::draft(conn, &draft.channel_id, &draft.root_id)?;
-            dirty.direct.push(ChangeSet::Draft {
-                channel_id: draft.channel_id,
-                root_id: draft.root_id,
-                draft: stored.map(Arc::new),
-                saved_here: false,
-            });
+            apply_draft(conn, draft, dirty)?;
         }
         WsEvent::DraftDeleted(draft) => {
-            // A delete from another device can arrive after a newer local save.
-            // Keep the text in the composer as well as the copy on disk.
-            if posts::draft(conn, &draft.channel_id, &draft.root_id)?
-                .is_some_and(|stored| stored.update_at > draft.update_at.max(draft.delete_at))
-            {
-                return Ok(());
-            }
-            posts::delete_draft(conn, &draft.channel_id, &draft.root_id)?;
-            dirty.direct.push(ChangeSet::Draft {
+            let clear = Draft {
                 channel_id: draft.channel_id,
                 root_id: draft.root_id,
-                draft: None,
-                saved_here: false,
-            });
+                update_at: draft.update_at.max(draft.delete_at),
+                ..Draft::default()
+            };
+            apply_draft(conn, clear, dirty)?;
         }
         WsEvent::PostAcknowledgementAdded(ack) => {
             crate::priority::acknowledge_locally(conn, &ack, true, dirty)?;

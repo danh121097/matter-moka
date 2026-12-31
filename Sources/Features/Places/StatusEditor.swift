@@ -22,7 +22,9 @@ struct StatusEditor: View {
                     Group {
                         if let emoji { StatusSign(row(emoji), pictures: store.pictures, size: 17) } else { Image(systemName: "face.smiling").font(.system(size: 15)).foregroundStyle(theme.color(.tertiary)) }
                     }
-                    .frame(width: 30, height: 30).background(theme.color(.hover), in: .rounded(9)).contentShape(.rect)
+                    .frame(width: Size.signButton, height: Size.signButton)
+                    .contentShape(.rect)
+                    .hoverPlate(isOpen: isChoosing)
                 }
                 .buttonStyle(.bare)
                 .accessibilityLabel("Emoji of your status")
@@ -33,7 +35,11 @@ struct StatusEditor: View {
             .padding(.horizontal, 5)
             .frame(height: 40)
             .background(theme.color(.raised), in: .rounded(12))
-            .overlay { RoundedRectangle.rounded(12).strokeBorder(theme.color(isWriting ? .mark : .line), lineWidth: 1) }
+            .overlay {
+                RoundedRectangle.rounded(12).strokeBorder(theme.color(isWriting ? .mark : .line), lineWidth: 1)
+                    .moves(Movement.quick, value: isWriting)
+                    .allowsHitTesting(false)
+            }
             if isChanged {
                 HStack {
                     Choice("Clear after", Self.times, selection: $clears)

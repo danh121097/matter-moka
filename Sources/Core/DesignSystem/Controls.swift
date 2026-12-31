@@ -3,6 +3,31 @@ import SwiftUI
 public extension View {
     /// The hand of the pointer stands over whatever can be clicked, and nowhere else.
     func clickable() -> some View { modifier(Clickable()) }
+
+    /// Keep the light on its button while the menu it opened is in use.
+    func hoverPlate(corner: CGFloat = Corner.row, color: Theme.Role = .hover, isOpen: Bool = false) -> some View {
+        modifier(HoverPlate(corner: corner, color: color, isOpen: isOpen))
+    }
+}
+
+private struct HoverPlate: ViewModifier {
+    let corner: CGFloat
+    let color: Theme.Role
+    let isOpen: Bool
+    @State private var isHovered = false
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.theme) private var theme
+
+    func body(content: Content) -> some View {
+        let lit = isEnabled && (isHovered || isOpen)
+        content
+            .background {
+                RoundedRectangle.rounded(corner).fill(theme.color(color))
+                    .opacity(lit ? 1 : 0)
+                    .moves(Movement.quick, value: lit)
+            }
+            .onHover { isHovered = $0 }
+    }
 }
 
 private struct Clickable: ViewModifier {

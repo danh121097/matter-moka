@@ -988,8 +988,10 @@ pub(crate) struct Engine {
     /// Where images are kept between runs; without it they are fetched
     /// each time.
     media: Option<chat_store::media::MediaCache>,
-    /// Media keys read since the last batched LRU touch flush.
-    touched_media: Vec<String>,
+    /// Only the last read of a key matters for eviction. Without a cache
+    /// limit the first flush may never come, even after many repeat reads.
+    touched_media: HashMap<String, u64>,
+    media_reads: u64,
     /// How far back each open channel's snapshot reaches beyond the
     /// latest [`POSTS_WINDOW`] posts.
     history: HashMap<String, History>,
@@ -1076,7 +1078,8 @@ impl Engine {
             writing: HashMap::new(),
             uploads: HashMap::new(),
             media: None,
-            touched_media: Vec::new(),
+            touched_media: HashMap::new(),
+            media_reads: 0,
             fetching: BTreeSet::new(),
             images: ImageQueue::default(),
             muted_tried: HashSet::new(),
@@ -1164,7 +1167,12 @@ impl Engine {
         }
         self.evicted_at = Some(Instant::now());
         if !self.touched_media.is_empty() {
-            let keys = std::mem::take(&mut self.touched_media);
+            let mut touched: Vec<_> = std::mem::take(&mut self.touched_media)
+                .into_iter()
+                .collect();
+            self.media_reads = 0;
+            touched.sort_unstable_by_key(|&(_, last)| last);
+            let keys: Vec<_> = touched.into_iter().map(|(key, _)| key).collect();
             if let Err(error) = media.touch_batch(self.store.conn(), &keys) {
                 tracing::warn!(%error, "could not update media access times");
             }
@@ -1919,15 +1927,7 @@ impl Engine {
                     message,
                     file_ids,
                 } => {
-                    // Always newer than the stored copy, which may carry a
-                    // server time ahead of this computer's clock: the store
-                    // keeps the newer one, and what was typed last wins.
-                    let stored = posts::draft(&tx, &channel_id, &root_id)?;
-                    let now = posts::now_ms()
-                        .max(stored.map_or(0, |stored| stored.update_at.saturating_add(1)));
-                    let draft = Draft {
-                        create_at: now,
-                        update_at: now,
+                    let mut draft = Draft {
                         user_id: self.me.clone().unwrap_or_default(),
                         channel_id,
                         root_id,
@@ -1935,7 +1935,7 @@ impl Engine {
                         file_ids,
                         ..Draft::default()
                     };
-                    posts::upsert_draft(&tx, &draft)?;
+                    posts::save_local_draft(&tx, &mut draft)?;
                     let stored = posts::draft(&tx, &draft.channel_id, &draft.root_id)?;
                     dirty.direct.push(ChangeSet::Draft {
                         channel_id: draft.channel_id.clone(),
@@ -2910,7 +2910,12 @@ impl Engine {
                 tracing::warn!(%error, "could not read the media cache");
                 None
             })?;
-        self.touched_media.push(key.to_owned());
+        self.media_reads += 1;
+        if let Some(last) = self.touched_media.get_mut(key) {
+            *last = self.media_reads;
+        } else {
+            self.touched_media.insert(key.to_owned(), self.media_reads);
+        }
         Some(cached)
     }
 
@@ -4051,14 +4056,7 @@ impl Engine {
                 // ran stays.
                 let tx = self.store.write()?;
                 for draft in drafts.into_iter().filter(|draft| draft.delete_at == 0) {
-                    posts::upsert_draft(&tx, &draft)?;
-                    let stored = posts::draft(&tx, &draft.channel_id, &draft.root_id)?;
-                    dirty.direct.push(ChangeSet::Draft {
-                        channel_id: draft.channel_id,
-                        root_id: draft.root_id,
-                        draft: stored.map(Arc::new),
-                        saved_here: false,
-                    });
+                    events::apply_draft(&tx, draft, dirty)?;
                 }
                 tx.commit()?;
             }
@@ -5801,10 +5799,11 @@ fn cached_listing(conn: &Db, listing: Listing) -> Result<ChangeSet, StoreError> 
                 posts: Arc::from(posts),
             });
         }
-        Listing::EditHistory { .. } => {
+        Listing::EditHistory { post_id } => {
+            // A late failure must not replace another message's history.
             return Ok(ChangeSet::Failed(CommandError::Offline {
                 action: "load edit history",
-                target: String::new(),
+                target: post_id.clone(),
             }));
         }
     };
@@ -6953,6 +6952,119 @@ mod tests {
 
     fn write(engine: &mut Engine, loaded: Loaded) {
         engine.write_loaded(loaded, &mut Dirty::default()).unwrap();
+    }
+
+    #[test]
+    fn a_cleared_draft_stays_cleared_after_relaunch_until_the_next_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("account.sqlite");
+        let mut engine = Engine::new(Store::open(&path).unwrap());
+        let save = |message: &str| Command::SaveDraft {
+            channel_id: "c".into(),
+            root_id: String::new(),
+            message: message.into(),
+            file_ids: Vec::new(),
+        };
+        // A faster server clock forces both local saves past the wall clock.
+        let old = Draft {
+            channel_id: "c".into(),
+            message: "before sending".into(),
+            update_at: 9_000_000_000_000,
+            ..Draft::default()
+        };
+        write(&mut engine, Loaded::Drafts(vec![old.clone()]));
+        send(&mut engine, [save("")]);
+        assert_eq!(posts::draft(engine.store.conn(), "c", "").unwrap(), None);
+        drop(engine);
+
+        let mut engine = Engine::new(Store::open(&path).unwrap());
+        assert!(posts::drafts(engine.store.conn()).unwrap().is_empty());
+        let mut dirty = Dirty::default();
+        engine
+            .write_loaded(Loaded::Drafts(vec![old.clone()]), &mut dirty)
+            .unwrap();
+        assert_eq!(posts::draft(engine.store.conn(), "c", "").unwrap(), None);
+        engine
+            .apply_events(vec![WsEvent::DraftUpdated(old.clone())], &mut dirty)
+            .unwrap();
+        assert!(dirty.direct.is_empty());
+
+        send(&mut engine, [save("after sending")]);
+        let saved = posts::draft(engine.store.conn(), "c", "").unwrap().unwrap();
+        assert_eq!(saved.message, "after sending");
+        assert!(saved.update_at > old.update_at + 1);
+    }
+
+    #[test]
+    fn a_draft_delete_blocks_late_events_but_allows_a_newer_draft() {
+        let mut engine = Engine::new(Store::open_in_memory().unwrap());
+        let draft = |at| Draft {
+            channel_id: "c".into(),
+            root_id: "root".into(),
+            message: "reply".into(),
+            file_ids: vec!["f1".into()],
+            update_at: at,
+            ..Draft::default()
+        };
+        let mut dirty = Dirty::default();
+        engine
+            .apply_events(
+                vec![
+                    WsEvent::DraftDeleted(Draft {
+                        delete_at: 20,
+                        ..draft(10)
+                    }),
+                    WsEvent::DraftDeleted(draft(10)),
+                    WsEvent::DraftCreated(draft(20)),
+                ],
+                &mut dirty,
+            )
+            .unwrap();
+        assert_eq!(
+            posts::draft(engine.store.conn(), "c", "root").unwrap(),
+            None
+        );
+        assert!(matches!(
+            dirty.direct.as_slice(),
+            [ChangeSet::Draft { draft: None, .. }]
+        ));
+
+        write(&mut engine, Loaded::Drafts(vec![draft(21)]));
+        assert_eq!(
+            posts::draft(engine.store.conn(), "c", "root").unwrap(),
+            Some(draft(21))
+        );
+    }
+
+    #[test]
+    fn repeated_media_reads_keep_only_the_last_access_in_order() {
+        let mut engine = Engine::new(Store::open_in_memory().unwrap())
+            .with_media(Some(chat_store::media::MediaCache::in_database()));
+        for key in ["a", "b"] {
+            engine.keep_media(key, key.as_bytes(), "image/png");
+        }
+        // The first batch starts without a limit. The second runs with one.
+        for (recent, older) in [("a", "b"), ("b", "a")] {
+            for key in [recent, older, recent] {
+                assert_eq!(engine.cached_media(key).unwrap().bytes, key.as_bytes());
+            }
+            assert_eq!(engine.touched_media.len(), 2);
+            send(&mut engine, [Command::SetCacheLimit { bytes: i64::MAX }]);
+            assert!(engine.touched_media.is_empty());
+            assert_eq!(engine.media_reads, 0);
+            let accessed = |key: &str| -> i64 {
+                engine
+                    .store
+                    .conn()
+                    .query_row(
+                        "SELECT accessed_at FROM media WHERE key = ?1",
+                        [key],
+                        |row| row.get(0),
+                    )
+                    .unwrap()
+            };
+            assert!(accessed(recent) > accessed(older));
+        }
     }
 
     /// An engine with an empty cache, its session just started.

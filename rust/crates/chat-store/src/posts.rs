@@ -54,10 +54,7 @@ pub const CLOCK_AHEAD_MS: i64 = 5 * 60 * 1000;
 /// [`note_seen`]. Call inside a transaction for batches.
 pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
     // State the partial index predicate explicitly. The caller only binds nonempty ids.
-    let mut drop_pending = conn.prepare_cached(
-        "DELETE FROM posts WHERE id != ?2
-         AND (id = ?1 OR (pending_post_id != '' AND pending_post_id = ?1))",
-    )?;
+    let mut drop_pending = conn.prepare_cached(DROP_PENDING)?;
     let mut upsert = conn.prepare_cached(
         "INSERT INTO posts (id, channel_id, user_id, root_id, create_at, update_at, edit_at,
              delete_at, kind, message, reply_count, is_pinned, pending_post_id, props, metadata,
@@ -190,21 +187,24 @@ pub fn insert_posts(conn: &Connection, posts: &[Post]) -> Result<()> {
     Ok(())
 }
 
+const DROP_PENDING: &str = "DELETE FROM posts WHERE id != ?2
+    AND (id = ?1 OR (pending_post_id != '' AND pending_post_id = ?1))";
+
 /// Swaps the optimistic row `pending_post_id` for the server's `post`. The
 /// stored row is updated in place and keeps its place in the channel: the
 /// server's `create_at` is the moment it accepted the send, at or just after
 /// the local one, so nothing else sorts between them.
 pub fn replace_pending(conn: &Connection, pending_post_id: &str, post: &Post) -> Result<()> {
-    let post = Post {
-        pending_post_id: pending_post_id.to_owned(),
-        ..post.clone()
-    };
-    if post.id == pending_post_id {
-        return insert_posts(conn, &[post]);
-    }
-    // Rename the optimistic row first so it keeps its rowid, unless the server
-    // row already arrived (the WebSocket beat the REST response).
-    if !exists(conn, &post.id)? {
+    if post.id != pending_post_id {
+        if exists(conn, &post.id)? {
+            // A fetch can beat the response without knowing the pending id.
+            // Link it without replaying the original post over newer activity.
+            conn.prepare_cached(DROP_PENDING)?
+                .execute(params![pending_post_id, post.id])?;
+            conn.prepare_cached("UPDATE posts SET pending_post_id = ?1 WHERE id = ?2")?
+                .execute(params![pending_post_id, post.id])?;
+            return Ok(());
+        }
         // Reactions point at the old id; the server's post brings its own.
         conn.execute(
             "DELETE FROM reactions WHERE post_id = ?1",
@@ -216,6 +216,10 @@ pub fn replace_pending(conn: &Connection, pending_post_id: &str, post: &Post) ->
             params![pending_post_id, post.id],
         )?;
     }
+    let post = Post {
+        pending_post_id: pending_post_id.to_owned(),
+        ..post.clone()
+    };
     insert_posts(conn, &[post])
 }
 
@@ -831,36 +835,63 @@ pub fn upsert_files(conn: &Connection, files: &[FileInfo]) -> Result<()> {
     Ok(())
 }
 
-/// Saves a draft for a channel (`root_id` empty) or a thread. An empty draft
-/// with no files deletes it.
-pub fn upsert_draft(conn: &Connection, draft: &Draft) -> Result<()> {
-    if draft.message.is_empty() && draft.file_ids.is_empty() {
-        return delete_draft(conn, &draft.channel_id, &draft.root_id);
-    }
-    conn.prepare_cached(
-        "INSERT INTO drafts (channel_id, root_id, message, file_ids, props, update_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT (channel_id, root_id) DO UPDATE SET
-             message = excluded.message, file_ids = excluded.file_ids,
-             props = excluded.props, update_at = excluded.update_at
-         WHERE excluded.update_at >= drafts.update_at",
-    )?
-    .execute(params![
-        draft.channel_id,
-        draft.root_id,
-        draft.message,
-        json(&draft.file_ids),
-        json(&draft.props),
-        draft.update_at
-    ])?;
+/// Empty rows keep only the time of a clear. A late snapshot or socket
+/// event must not bring back a sent draft, even after a restart.
+const HAS_DRAFT: &str = "(drafts.message <> '' OR drafts.file_ids <> '[]')";
+
+/// A local edit follows the last edit or clear, even on a slower clock.
+pub fn save_local_draft(conn: &Connection, draft: &mut Draft) -> Result<()> {
+    let last = conn
+        .prepare_cached("SELECT update_at FROM drafts WHERE channel_id = ?1 AND root_id = ?2")?
+        .query_row([&draft.channel_id, &draft.root_id], |row| {
+            row.get::<_, i64>(0)
+        })
+        .optional()?;
+    draft.update_at = now_ms().max(last.map_or(0, |at| at.saturating_add(1)));
+    draft.create_at = draft.update_at;
+    write_draft(conn, draft, true)?;
     Ok(())
+}
+
+/// Merges a server draft. Clears win ties, and ignored copies return false.
+pub fn upsert_draft(conn: &Connection, draft: &Draft) -> Result<bool> {
+    write_draft(conn, draft, false)
+}
+
+fn write_draft(conn: &Connection, draft: &Draft, local: bool) -> Result<bool> {
+    let props = if draft.message.is_empty() && draft.file_ids.is_empty() {
+        "{}".to_owned()
+    } else {
+        json(&draft.props)
+    };
+    let changed = conn
+        .prepare_cached(&format!(
+            "INSERT INTO drafts (channel_id, root_id, message, file_ids, props, update_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT (channel_id, root_id) DO UPDATE SET
+                 message = excluded.message, file_ids = excluded.file_ids,
+                 props = excluded.props, update_at = excluded.update_at
+             WHERE ?7 OR excluded.update_at > drafts.update_at
+                OR (excluded.update_at = drafts.update_at AND {HAS_DRAFT})"
+        ))?
+        .execute(params![
+            draft.channel_id,
+            draft.root_id,
+            draft.message,
+            json(&draft.file_ids),
+            props,
+            draft.update_at,
+            local
+        ])?;
+    Ok(changed != 0)
 }
 
 /// The draft for a channel or thread.
 pub fn draft(conn: &Connection, channel_id: &str, root_id: &str) -> Result<Option<Draft>> {
     Ok(conn
         .prepare_cached(&format!(
-            "SELECT {DRAFT_COLUMNS} FROM drafts WHERE channel_id = ?1 AND root_id = ?2"
+            "SELECT {DRAFT_COLUMNS} FROM drafts
+             WHERE channel_id = ?1 AND root_id = ?2 AND {HAS_DRAFT}"
         ))?
         .query_row([channel_id, root_id], draft_from_row)
         .optional()?)
@@ -885,18 +916,11 @@ fn draft_from_row(row: &Row<'_>) -> rusqlite::Result<Draft> {
 pub fn drafts(conn: &Connection) -> Result<Vec<Draft>> {
     let drafts = conn
         .prepare_cached(&format!(
-            "SELECT {DRAFT_COLUMNS} FROM drafts ORDER BY update_at DESC"
+            "SELECT {DRAFT_COLUMNS} FROM drafts WHERE {HAS_DRAFT} ORDER BY update_at DESC"
         ))?
         .query_map([], draft_from_row)?
         .collect::<rusqlite::Result<_>>()?;
     Ok(drafts)
-}
-
-/// Removes a draft (`draft_deleted`, or the message was sent).
-pub fn delete_draft(conn: &Connection, channel_id: &str, root_id: &str) -> Result<()> {
-    conn.prepare_cached("DELETE FROM drafts WHERE channel_id = ?1 AND root_id = ?2")?
-        .execute([channel_id, root_id])?;
-    Ok(())
 }
 
 /// Inserts or replaces followed threads from `users/{id}/teams/{team}/threads`

@@ -1,5 +1,5 @@
 import AppKit
-import ChatCore
+@testable import ChatCore
 import DesignSystem
 import Testing
 @testable import ConversationFeature
@@ -27,7 +27,7 @@ struct MessageListTests {
         list.show(.row(key: all[90].key, offset: 7))
         let before = list.readingPlace()
         #expect(before == .row(key: all[90].key, offset: 7))
-        list.apply(steps(all.prefix(50).enumerated().map { ($0.offset, $0.element) }, count: 200))
+        list.apply(steps(all.prefix(50).enumerated().map { ($0.offset, $0.element) }, count: 200), rows: all)
         #expect(list.rows.count == 200)
         #expect(list.readingPlace() == before)
     }
@@ -36,13 +36,13 @@ struct MessageListTests {
         let all = Array(rows.filter { $0.kind == .message }.suffix(101))
         let list = list(Array(all.dropLast()))
         #expect(list.isAtEnd)
-        list.apply(steps([(100, all[100])], count: 101))
+        list.apply(steps([(100, all[100])], count: 101), rows: all)
         #expect(list.isAtEnd)
         list.show(.row(key: all[20].key, offset: 0))
         #expect(!list.isAtEnd)
         var another = all[100]
         another.key = "another"
-        list.apply(steps([(101, another)], count: 102))
+        list.apply(steps([(101, another)], count: 102), rows: all + [another])
         #expect(!list.isAtEnd && list.readingPlace() == .row(key: all[20].key, offset: 0))
     }
 
@@ -85,6 +85,77 @@ struct MessageListTests {
         #expect(left(16, 960) == 764 && left(16, 300, pane: 380) == 144)
         // Before one's own bubble.
         #expect(left(700, 980) == 476)
+    }
+
+    private func display(_ row: MessageRow) -> (NSWindow, MessageRowView, RowLayout) {
+        let layout = measure.layout(row)
+        let view = MessageRowView(frame: CGRect(x: 0, y: 0, width: measure.width, height: layout.height))
+        let window = NSWindow(contentRect: view.bounds, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView?.addSubview(view)
+        view.show(layout, row: row, ink: measure.ink, pictures: store.pictures)
+        return (window, view, layout)
+    }
+
+    @Test func aPendingPhotoNeedsNoFullSizeDrawingUntilItArrives() throws {
+        var row = try #require(rows.first { $0.kind == .message && !$0.blocks.isEmpty })
+        let file = FileRow(id: "photo", name: "photo.jpg", size: 1000, kind: .image, width: 840, height: 476)
+        (row.files, row.replies, row.link, row.reactions, row.startsGroup) = ([file], nil, nil, [], true)
+        let (window, view, layout) = display(row)
+        defer { window.close() }
+        let box = try #require(layout.targets.first { $0.action == .file(file) }?.box)
+        view.updateLayer()
+        #expect(store.pictures.isOnItsWay(file.id))
+        let sheet = try #require(view.layer?.sublayers?.first)
+        #expect(sheet.contents == nil)
+        let tile = try #require(sheet.sublayers?.first { $0.backgroundColor != nil })
+        #expect(sheet.convert(tile.frame, to: view.layer).integral == box.integral)
+        let image = try #require(NSImage(size: NSSize(width: 2, height: 2), flipped: false) { _ in true }
+            .cgImage(forProposedRect: nil, context: nil, hints: nil))
+        store.pictures.take([.init(file.id, image)])
+        view.updateLayer()
+        #expect(sheet.contents != nil)
+        #expect(tile.superlayer == nil)
+        #expect(sheet.animationKeys()?.isEmpty == false)
+    }
+
+    @Test func leavingTheWindowReleasesTheRowDrawing() throws {
+        let row = try #require(rows.first { $0.kind == .message })
+        let (window, view, _) = display(row)
+        defer { window.close() }
+        view.updateLayer()
+        let drawing = try #require(view.layer?.sublayers?.first { $0.contents != nil })
+        // The image arrived just as the row was leaving the window.
+        let fade = CATransition()
+        fade.duration = 0.22
+        drawing.add(fade, forKey: "arrived")
+        try #require(drawing.animationKeys()?.isEmpty == false)
+        view.removeFromSuperview()
+        #expect(drawing.contents == nil)
+        #expect((drawing.animationKeys() ?? []).isEmpty)
+    }
+
+    @Test func aPressBelongsToTheMessageWhereItStarted() throws {
+        var row = try #require(rows.first { $0.kind == .message })
+        row.state = .failed(reason: "Offline")
+        let (window, view, layout) = display(row)
+        defer { window.close() }
+        let target = try #require(layout.targets.first { $0.action == .discard })
+        let point = view.convert(CGPoint(x: target.box.midX, y: target.box.midY), to: nil)
+        func event(_ type: NSEvent.EventType) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        var actions: [RowLayout.Action] = []
+        view.act = { actions.append($0) }
+        view.mouseDown(with: try event(.leftMouseDown))
+        (row.key, row.id) = ("another", "another")
+        view.show(layout, row: row, ink: measure.ink, pictures: store.pictures)
+        view.mouseUp(with: try event(.leftMouseUp))
+        #expect(actions.isEmpty)
+        view.mouseDown(with: try event(.leftMouseDown))
+        view.show(layout, row: row, ink: measure.ink, pictures: store.pictures)
+        view.mouseUp(with: try event(.leftMouseUp))
+        #expect(actions == [.discard])
     }
 
     @Test func nothingBehindAPanelAnswersThePointer() async {
@@ -135,31 +206,41 @@ struct MessageListTests {
         // The remembered heights belong to the old text.
         var changed = all[60]
         changed.blocks = []
-        list.apply(ListChanges(removed: [], inserted: [], updated: [.init(index: 60, row: changed)], count: 150, startsOver: false))
+        var edited = all
+        edited[60] = changed
+        list.apply(ListChanges(removed: [], inserted: [], updated: [.init(index: 60, row: changed)], count: 150, startsOver: false), rows: edited)
         list.use(narrow)
         #expect(list.table.rect(ofRow: 60).height == narrow.layout(changed).height)
     }
 
-    /// A quiet channel while the window is resized and a message arrives.
-    @Test func anotherWidthWhileManyRowsAreLaidOut() async throws {
+    /// Two messages arrive while the channel is being resized.
+    @Test(.timeLimit(.minutes(1))) func anotherWidthWhileManyRowsAreLaidOut() async throws {
         let all = rows
-        #expect(all.count > 250)
+        try #require(all.filter { $0.kind == .message }.map(\.id) == (0..<300).map { "sample-\($0)" })
         let list = list(all)
         var last = all.last!
         last.key = "another"
-        list.apply(steps([(all.count, last)], count: all.count + 1))
+        list.apply(steps([(all.count, last)], count: all.count + 1), rows: all + [last])
+        var next = last
+        next.key = "next"
+        list.apply(steps([(all.count + 1, next)], count: all.count + 2), rows: all + [last, next])
         for width in [500, 620, 460] {
             var other = measure
             other.width = CGFloat(width)
             list.use(other)
         }
-        for _ in 0..<200 where list.rows.count != all.count + 1 { try await Task.sleep(for: .milliseconds(10)) }
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(list.rows.count == all.count + 1 && list.table.numberOfRows == all.count + 1)
+        // Both single-row changes commit in the same main actor turn as the initial layout.
+        while list.rows.isEmpty {
+            try Task.checkCancellation()
+            await Task.yield()
+        }
+        try #require(list.rows.count == all.count + 2)
+        try #require(list.table.numberOfRows == list.rows.count)
+        #expect(list.rows == all + [last, next])
         list.table.layoutSubtreeIfNeeded()
         var final = measure
         final.width = 460
-        for index in [0, 127, 128, 256, all.count] {
+        for index in [0, 127, 128, 256, all.count, all.count + 1] {
             #expect(list.table.rect(ofRow: index).height == final.layout(list.rows[index]).height)
         }
     }
@@ -170,11 +251,74 @@ struct MessageListTests {
         (row.blocks, row.files, row.link, row.replies) = ([], [], nil, nil)
         row.reactions = [EmojiReaction(name: "bufo", glyph: "", emoji: "e1", count: 1, isMine: true, people: ["An"])]
         let layout = RowMeasure(width: 600, style: .rows, ink: Ink(.blue, isDark: true)).layout(row)
-        let chip = try #require(layout.targets.first { $0.action == .react("bufo") }).box
+        let target = try #require(layout.targets.first { $0.action == .react("bufo") })
+        let chip = target.box
+        // The reaction card must not compete with a second macOS tooltip.
+        #expect(target.hint == nil)
+        #expect(layout.targets.first { $0.action == .chooseReaction }?.hint == "React")
         let sign = try #require(layout.pieces.lazy.compactMap { piece -> CGRect? in
             if case .text(let text, let place) = piece, text.emoji == ["e1"] { CGRect(origin: place, size: text.size) } else { nil }
         }.first)
         #expect(chip.contains(sign))
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [MessageStyle.rows, .bubbles(showsFaces: false)])
+    func hoveringAReactionTracksItsButtonAndEndsWithTheList(style: MessageStyle) async throws {
+        var row = try #require(rows.first { $0.kind == .message })
+        (row.files, row.link, row.replies, row.isMine) = ([], nil, nil, true)
+        row.reactions = [
+            EmojiReaction(name: "wave", glyph: "👋", emoji: nil, count: 2, isMine: false, people: ["An"]),
+            EmojiReaction(name: "bufo", glyph: "", emoji: "e1", count: 3, isMine: true, people: [])
+        ]
+        let size = RowMeasure(width: 380, style: style, ink: measure.ink)
+        let list = MessageListController(measure: size, pictures: store.pictures)
+        let window = NSWindow(contentRect: CGRect(x: -3000, y: 0, width: size.width, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = list.scroll
+        window.orderBack(nil)
+        defer { window.close() }
+        var other = row
+        other.key = "other"
+        list.start(with: [row, other])
+        list.table.layoutSubtreeIfNeeded()
+        let layout = size.layout(row)
+        let view = try #require(list.table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? MessageRowView)
+        func hover(_ action: RowLayout.Action) throws -> CGRect {
+            let box = try #require(layout.targets.first { $0.action == action }).box
+            let point = view.convert(CGPoint(x: box.midX, y: box.midY), to: nil)
+            list.table.mouseMoved(with: try #require(NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [], timestamp: 0,
+                                                                        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)))
+            return view.convert(box, to: list.scroll)
+        }
+        for reaction in row.reactions {
+            let expected = try hover(.react(reaction.name))
+            #expect(list.reactions.hit?.box == expected)
+            #expect(list.reactions.hit?.reaction == reaction)
+        }
+        #expect(list.reactions.hit?.reaction.participants == "3 people")
+        #expect(!list.reactions.isVisible)
+        for await visible in Observations({ list.reactions.isVisible }) where visible { break }
+        #expect(list.reactions.isVisible && list.reactions.hit?.reaction.name == "bufo")
+        // Updating another message must not dismiss this preview.
+        other.isEdited.toggle()
+        list.apply(ListChanges(removed: [], inserted: [], updated: [.init(index: 1, row: other)], count: 2, startsOver: false), rows: [row, other])
+        #expect(list.reactions.isVisible && list.reactions.hit?.reaction.name == "bufo")
+        #expect(view.accessibilityCustomActions()?.contains { $0.name.contains("An") } == true)
+        _ = try hover(.react("wave"))
+        #expect(list.reactions.isVisible && list.reactions.hit?.reaction.name == "wave")
+        _ = try hover(.chooseReaction)
+        #expect(list.reactions.hit == nil)
+        _ = try hover(.react("wave"))
+        NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: list.scroll)
+        #expect(list.reactions.hit == nil)
+        _ = try hover(.react("bufo"))
+        #expect(list.reactions.hit == nil)
+        NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: list.scroll)
+        _ = try hover(.react("bufo"))
+        #expect(list.reactions.hit != nil)
+        list.isCovered = true
+        #expect(list.reactions.hit == nil && !list.reactions.isVisible)
+        list.stop()
     }
 
     @Test func aRowKnowsTheEmojiItWaitsFor() {
@@ -186,9 +330,14 @@ struct MessageListTests {
     }
 
     @Test(arguments: [MessageStyle.rows, .bubbles(showsFaces: false), .bubbles(showsFaces: true)], [320, 700, 1400])
-    func nothingStandsOutsideItsRow(style: MessageStyle, width: CGFloat) {
-        let layouts = RowMeasure(width: width, style: style, ink: measure.ink).layouts(rows[...])
-        for layout in layouts {
+    func nothingStandsOutsideItsRow(style: MessageStyle, width: CGFloat) async throws {
+        let measure = RowMeasure(width: width, style: style, ink: measure.ink)
+        let heights = try #require(await RowHeights.measure(rows, by: measure, keeping: 121..<144))
+        #expect(heights.nearby.map(\.0) == Array(121..<144))
+        #expect(heights.values.count == rows.count)
+        for (row, height) in zip(rows, heights.values) {
+            let layout = measure.layout(row)
+            #expect(height == layout.height)
             #expect(layout.height > 0 && layout.height < 6000)
             for target in layout.targets { #expect(CGRect(x: -1, y: -2, width: width + 2, height: layout.height + 4).contains(target.box)) }
         }

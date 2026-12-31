@@ -43,7 +43,7 @@ public final class ConversationStore: Identifiable {
 
     /// Not observed: a list of thousands is told what changed instead of comparing.
     @ObservationIgnored public private(set) var rows: [MessageRow] = []
-    @ObservationIgnored public var changed: (ListChanges) -> Void = { _ in }
+    @ObservationIgnored public var changed: ((ListChanges) -> Void)?
     /// How much of a message with files is on the server, by the key of its row.
     @ObservationIgnored public var moved: (String, Double) -> Void = { _, _ in }
     @ObservationIgnored private let workspace: Workspace?
@@ -61,7 +61,21 @@ public final class ConversationStore: Identifiable {
     /// Makes the steps on the list. What was meant for an earlier visit does not fit and is left out.
     func apply(_ changes: ListChanges) {
         guard let new = changes.applied(to: rows, make: \.row) else { return }
+        install(new, inserted: changes.inserted.count)
+        changed?(changes)
+    }
+
+    /// A shelf or a sample comes as complete rows. Only a list already on screen needs steps.
+    func replace(with new: [MessageRow]) {
+        install(new, inserted: new.count)
+        changed?(ListChanges(removed: [], inserted: new.enumerated().map { PlacedRow(index: UInt32($0.offset), row: $0.element) },
+                             updated: [], count: UInt32(new.count), startsOver: true))
+    }
+
+    private func install(_ new: [MessageRow], inserted: Int) {
         rows = new
+        // A large history leaves temporary bridge and layout buffers behind.
+        if inserted > 250 { SpareMemory.giveBack() }
         // None of them here says nothing yet: the server is still to be heard.
         if !rows.isEmpty { isReady = true }
         isEmpty = rows.isEmpty
@@ -70,7 +84,6 @@ public final class ConversationStore: Identifiable {
             let follows = rows.first { $0.kind == .replies }?.replies?.isFollowing
             if follows != isFollowing { isFollowing = follows }
         }
-        changed(changes)
     }
 
     func history(atStart: Bool, failed: Bool) {

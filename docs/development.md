@@ -31,17 +31,31 @@ The core also has integration tests against a real Mattermost: set `CHAT_TEST_SE
 
 ## Performance
 
-`measure.sh` opens a release build on made-up messages for half a minute and prints what it costs. `MESSAGES=200` is a channel as it usually is; the default of 10,000 is the heavy case. Memory is what Activity Monitor shows.
+`measure.sh` opens a release build with made-up messages. The app rejects `--measure` without a sample channel before reading the saved session. Keep the window visible and the screen awake. `MESSAGES=200` measures a typical channel. The default of 10,000 is the heavy case. The window moves to the fastest available display for this measurement. Memory is the physical footprint in MiB, sampled again three seconds after scrolling stops. `peak bytes` gives the high-water mark through reopening, in bytes.
+
+`open` runs from process start through the first display pass with messages in the visible window. `open again` sends the Dock's reopen event to the measured process and waits for the same result. Another running copy of the app can receive a request sent by bundle URL.
+
+On a Mac with two refresh rates the main run loop can deliver a view's display link at the other screen's rate. The benchmark runs that link on a separate thread. Only the latest tick waits for the main actor. The main actor scrolls 90 points per step. `scrolling` uses the timestamps of ticks that reached it. `display passes` measures intervals after Core Animation commits. Neither measures when pixels appear on the physical screen. Both skip the first five intervals and count intervals longer than 1.5 times the frame period at the screen's maximum rate as late.
+
+`scroll CPU` counts user and system CPU time for the whole process during six seconds of scrolling. Its per-frame figure includes every step. A faster display can fit more steps in the same time.
 
 | | Limit | 200 messages | 10,000 messages |
 | --- | --- | --- | --- |
-| From click to messages | 500 ms | 290 to 410 ms | 750 ms, first start |
-| Window open, nothing touched | 80 MB, 1% of a core | 52 MB, 0.05% | 105 MB, 0.06% |
-| Window closed | 100 MB, 0.5% | 67 MB, 0.03% | 109 MB, 0.04% |
-| A thread opens, closes: late frames, with the one before it moves | 3% | 5.5%, 3.9% on a busy Mac | not measured |
-| Scrolling at 120 Hz, frames that come late | 1%, none over 33 ms | 0.4%, longest 20.8 ms | 0.4%, longest 20.8 ms |
+| First launch of a new build | 500 ms | — | 798 ms (over target) |
+| New process after the first launch | 500 ms | 356–370 ms | 362–409 ms |
+| Reopening the window |  | 51 ms | 52 ms |
+| Window open, nothing touched | 80 MiB, 1% of a core | 56 MiB, 0.04% | 60 MiB, 0.05% |
+| Three seconds after scrolling | 80 MiB | 63 MiB | 65 MiB |
+| Peak through reopening | 80 MB | 73.53 MB | 76.51 MB |
+| Window closed | 100 MiB, 0.5% of a core | 64 MiB, 0.01% | 66 MiB, 0.02% |
+| Late frames when opening and closing a thread | 3% | 3.0%, 2.9% | 3.0%, 2.7% |
+| Late frames when scrolling on a 120 Hz screen | 1%, none over 33 ms | 0.1%, longest 25.0 ms | 0.0%, longest 8.3 ms |
+| Late display passes while scrolling |  | 0.1% | 0.0% |
+| CPU per scroll step |  | 2.930 ms | 3.002 ms |
 
-Measured on an M4 Pro with macOS 27. The first start after a build takes about 800 ms, since macOS checks the app; the limits hold for the starts after it. The heavy case is over the memory limit and is there to find leaks. The core keeps 200 messages of an open channel and adds older ones as one scrolls, so the heavy case takes a long way back. Pictures and faces of a real server are not in these numbers; both are kept under a limit.
+Each column covers five fresh process starts after the first launch and one full run on an M4 Pro running macOS 27 with a 120 Hz screen and a 75 Hz primary display. Each build has only one first launch. This one opened 10,000 messages. The peak uses decimal MB (1,000,000 bytes). Other memory readings use MiB (1,048,576 bytes).
+
+The core starts with 200 messages and adds older ones as someone scrolls. The heavy case opens a long history and scrolls for the same six seconds. The sample prepares its rows while AppKit starts. It shares identical message bodies and attachments in memory. The sample has no pictures or faces from a real server.
 
 A row draws itself into memory of its own, cut to what is in it (`RowCanvas`). Left to AppKit, each took the width of the pane and was drawn on the graphics chip, which held more than a hundred megabytes for a moment: the peak on 200 messages fell from 239 to 76 MB, and with a real account the app rests at about 72 MB.
 

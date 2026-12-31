@@ -25,7 +25,7 @@ struct MessageList: NSViewRepresentable {
     @Environment(\.isCovered) private var isCovered
 
     func makeCoordinator() -> MessageListController {
-        MessageListController(measure: RowMeasure(width: 0, style: style, ink: Ink(theme, isDark: scheme == .dark), marks: marks), pictures: pictures)
+        MessageListController(measure: RowMeasure(width: 0, style: style, ink: Ink(theme, isDark: scheme == .dark), marks: marks), pictures: pictures, reactions: talk.reactions)
     }
 
     func makeNSView(context: Context) -> ListHost {
@@ -46,8 +46,9 @@ struct MessageList: NSViewRepresentable {
             guard let conversation, let list else { return }
             list.start(with: conversation.rows)
             conversation.changed = { [weak list, weak conversation] changes in
-                if changes.startsOver, let conversation { list?.start(with: conversation.rows) }
-                else { list?.apply(changes) }
+                guard let conversation else { return }
+                if changes.startsOver { list?.start(with: conversation.rows) }
+                else { list?.apply(changes, rows: conversation.rows) }
             }
             conversation.moved = { [weak list] in list?.moved($0, $1) }
         }
@@ -70,6 +71,7 @@ final class ListHost: NSView {
     private let list: MessageListController
     private var hasStarted = false
     private var keyWatch: NSObjectProtocol?
+    private var resignWatch: NSObjectProtocol?
 
     init(list: MessageListController) {
         self.list = list
@@ -105,6 +107,13 @@ final class ListHost: NSView {
     /// Coming back to the window means seeing what is in it.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        list.reactions.clear()
+        resignWatch.map(NotificationCenter.default.removeObserver)
+        resignWatch = window.map { window in
+            NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.list.reactions.clear() }
+            }
+        }
         keyWatch.map(NotificationCenter.default.removeObserver)
         keyWatch = window.map { window in
             NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in

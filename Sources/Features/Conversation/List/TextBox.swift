@@ -18,8 +18,12 @@ struct TextBox: @unchecked Sendable {
     let string: String
     /// What somebody wrote, which can be marked and copied.
     private(set) var isWritten = false
+    var isReactionIcon = false
     /// The server's own emoji in it, by id.
-    let emoji: Set<String>
+    private(set) var emoji = Set<String>()
+    private var hasBackground = false
+    private var hasStrike = false
+    private var hasLinks = false
     /// How far the last line reaches, for a time that fits behind it.
     var lastLineWidth: CGFloat { lines.last?.width ?? 0 }
 
@@ -32,7 +36,22 @@ struct TextBox: @unchecked Sendable {
     static let emoji = NSAttributedString.Key("moka.emoji")
 
     init(_ text: NSAttributedString, width: CGFloat, lineHeight: CGFloat, mostLines: Int = .max) {
-        let text = Letters.complete(text)
+        // Check fonts and collect the extra drawing work in the same pass.
+        // Ordinary names, times and messages need no glyph-run walks.
+        var text = text, range = CFRange()
+        while range.location + range.length < text.length {
+            let attributes = CFAttributedStringGetAttributes(text, range.location + range.length, &range) as NSDictionary
+            guard attributes[NSAttributedString.Key.font] != nil else {
+                text = NSAttributedString(string: text.string, attributes: [.font: Letters.font(size: TextMaker.size)])
+                emoji.removeAll()
+                (hasBackground, hasStrike, hasLinks) = (false, false, false)
+                break
+            }
+            if let id = attributes[Self.emoji] as? String { emoji.insert(id) }
+            hasBackground = hasBackground || attributes[Self.ground] != nil
+            hasStrike = hasStrike || attributes[Self.strike] != nil
+            hasLinks = hasLinks || attributes[Self.link] != nil
+        }
         let setter = CTTypesetterCreateWithAttributedString(text)
         let length = text.length
         var lines: [Line] = [], start = 0, y: CGFloat = 0, widest: CGFloat = 0
@@ -56,11 +75,6 @@ struct TextBox: @unchecked Sendable {
         }
         self.lines = lines
         string = text.string
-        var emoji = Set<String>()
-        text.enumerateAttribute(Self.emoji, in: NSRange(location: 0, length: length)) { id, _, _ in
-            if let id = id as? String { emoji.insert(id) }
-        }
-        self.emoji = emoji
         size = CGSize(width: ceil(widest), height: y)
     }
 
@@ -69,20 +83,23 @@ struct TextBox: @unchecked Sendable {
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         for line in lines {
             let base = CGPoint(x: origin.x + line.base.x, y: origin.y + line.base.y)
-            for run in CTLineGetGlyphRuns(line.line) as! [CTRun] {
-                let attributes = CTRunGetAttributes(run) as NSDictionary
-                let ground = attributes[Self.ground], picture = attributes[Self.emoji] as? String
-                guard ground != nil || picture != nil else { continue }
-                let box = Self.box(of: run, at: base)
-                if let ground {
-                    context.setFillColor(ground as! CGColor)
-                    context.addPath(CGPath(roundedRect: box.insetBy(dx: -2.5, dy: -1), cornerWidth: 5, cornerHeight: 5, transform: nil))
-                    context.fillPath()
+            if hasBackground || !self.emoji.isEmpty {
+                for run in CTLineGetGlyphRuns(line.line) as! [CTRun] {
+                    let attributes = CTRunGetAttributes(run) as NSDictionary
+                    let ground = attributes[Self.ground], picture = attributes[Self.emoji] as? String
+                    guard ground != nil || picture != nil else { continue }
+                    let box = Self.box(of: run, at: base)
+                    if let ground {
+                        context.setFillColor(ground as! CGColor)
+                        context.addPath(CGPath(roundedRect: box.insetBy(dx: -2.5, dy: -1), cornerWidth: 5, cornerHeight: 5, transform: nil))
+                        context.fillPath()
+                    }
+                    if let picture, let image = emoji(picture) { context.drawUpright(image, in: box) }
                 }
-                if let picture, let image = emoji(picture) { context.drawUpright(image, in: box) }
             }
             context.textPosition = base
             CTLineDraw(line.line, context)
+            guard hasStrike else { continue }
             for run in CTLineGetGlyphRuns(line.line) as! [CTRun] {
                 guard let color = (CTRunGetAttributes(run) as NSDictionary)[Self.strike] else { continue }
                 let box = Self.box(of: run, at: base)
@@ -118,7 +135,8 @@ struct TextBox: @unchecked Sendable {
 
     /// Where a click on each link counts, from the top left of the text.
     var links: [(CGRect, String)] {
-        lines.flatMap { line in
+        guard hasLinks else { return [] }
+        return lines.flatMap { line in
             (CTLineGetGlyphRuns(line.line) as! [CTRun]).compactMap { run in
                 guard let link = (CTRunGetAttributes(run) as NSDictionary)[Self.link] as? String else { return nil }
                 return (Self.box(of: run, at: line.base).insetBy(dx: 0, dy: -1), link)

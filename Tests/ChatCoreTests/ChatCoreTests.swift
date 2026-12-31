@@ -118,6 +118,30 @@ struct ChatCoreTests {
         #expect(back.draft == "still writing")
     }
 
+    @Test(arguments: [true, false], [true, false])
+    func editHistoryFollowsTheSelectedMessage(firstFailed: Bool, firstAnsweredLast: Bool) throws {
+        let store = ChatStore.sample(messages: 2)
+        let messages = try #require(store.channel?.rows.filter { $0.kind == .message })
+        let first = try #require(messages.first), second = try #require(messages.dropFirst().first)
+        let stale: CoreEvent = firstFailed ? .pageFailed(page: .versions(postId: first.id), reason: "Too late.")
+            : .versions(postId: first.id, versions: [])
+        store.loadVersions(of: first)
+        store.loadVersions(of: second)
+        if !firstAnsweredLast {
+            store.take([.event(stale)])
+            #expect(store.versions == nil && store.versionsFailed == nil)
+        }
+        store.take([.event(.pageFailed(page: .versions(postId: second.id), reason: "Offline."))])
+        #expect(store.versionsFailed == "Offline.")
+        store.loadVersions(of: second)
+        #expect(store.versions == nil && store.versionsFailed == nil)
+        let history = [Version(timeMs: 1, text: "Before")]
+        store.take([.event(.versions(postId: second.id, versions: history))])
+        if firstAnsweredLast { store.take([.event(stale)]) }
+        #expect(store.versions?.postID == second.id && store.versions?.all == history)
+        #expect(store.versionsFailed == nil)
+    }
+
     @Test func theArrowsLeadWhereThePersonWas() {
         let store = ChatStore.sample(messages: 1)
         store.open(channel: "general")

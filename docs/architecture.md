@@ -44,12 +44,14 @@ Rust decides what Mattermost data means: who may do what, what is unread, what a
 1. The engine reports changes. The bridge's one thread gathers them for 8 ms, one frame at 120 Hz.
 2. It makes rows: text as spans with their look, days, the New line, who starts a group. It compares them with the rows it sent before and sends only the difference.
 3. Swift decodes pictures on that same thread and hands everything to the main actor through a mailbox. However much arrives while the main actor is busy, it is one delivery.
-4. `MessageListController` shares the initial rows with the conversation. It measures more than 250 rows off the main thread in batches, keeping heights and the layouts near the reading position. Opening or closing a thread can reuse the heights for the previous width until a message changes. This costs one more number per row and saves measuring the history again.
-5. An `NSTableView` shows them. Each row is one view that draws finished lines of text; there is no SwiftUI inside a row.
+4. `MessageListController` shares the conversation’s rows once it has applied all pending changes. It measures more than 250 rows off the main thread in batches, keeping heights and the layouts near the reading position. Within one measurement, up to 256 different rows can supply heights for later matches. The text, formatting, group position, files, link, reactions and presence of replies must match. Only sent messages without cards or truncated content qualify. Roots and visible layouts are measured separately. Bubbles need their own measurement because the time can wrap. Opening or closing a thread can reuse the heights for the previous width until a message changes. This costs one more number per row and saves measuring the history again.
+5. An `NSTableView` shows them. Each row is one view that draws finished lines of text. A large photo below the text can wait on a solid layer, saving a full-size bitmap until the photo arrives.
 
 A list that starts over is marked as such, so steps meant for an earlier visit to the same channel are dropped instead of applied to the wrong rows.
 
-Drafts have two queues to cross. The bridge ignores older changes for that composer until the engine reports its local saves. Each local save also advances a counter, so Swift can discard an earlier change already waiting in its mailbox. The counter lives only for that session. SQLite still compares draft timestamps across devices.
+Drafts have two queues to cross. The bridge ignores older changes for that composer until the engine reports its local saves. Each local save also advances a counter, so Swift can discard an earlier change already waiting in its mailbox. The counter lives only for that session. SQLite compares draft timestamps across devices. Clearing a draft leaves its channel, thread and timestamp in an empty row. The clear wins a tie, so an older copy cannot bring back the text or files after a restart. The next local edit advances past the clear, even if the clock is behind. Each cleared composer costs one such row until its next edit or sign-out.
+
+Each edit history response, including an error, carries the message ID. Only the message selected for the history sheet can update it.
 
 ## Reading
 
@@ -58,6 +60,8 @@ Opening a channel marks nothing. The list reports the newest message in sight wh
 ## Sending
 
 A message is written to the outbox before it is sent, under an id the app makes. It shows at once and paler until the server has it. The row keeps its key when the server gives it another id, so nothing jumps. Without a connection it waits, also through a quit. When the server refuses it, the row says why, with **Try again** and **Delete**. Attached files are uploaded from their place on the Mac before the message goes.
+
+The WebSocket echo and the HTTP response can arrive in either order. A channel refresh can also bring the post before either of them. Once the post is stored, confirmation links the pending ID if needed and can fill in missing file details for the same version. This preserves replies and reactions that arrived in between. Only the first confirmation tells the app the message was sent.
 
 A line that starts with `/` is a command and is not kept: it runs now or comes back into the box with the reason.
 

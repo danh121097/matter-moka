@@ -7,6 +7,7 @@ struct Sheet {
     let maker: TextMaker
     /// Pictures reach nearly to its edge, so words below them stand in a little.
     let isInBubble: Bool
+    private let heightOnly: Bool
     var y: CGFloat = 0
     var widest: CGFloat = 0
     /// How far the last line reaches when the message ends with words, else nothing.
@@ -14,14 +15,23 @@ struct Sheet {
     var pieces: [RowLayout.Piece] = []
     var targets: [RowLayout.Target] = []
 
-    init(maker: TextMaker, isInBubble: Bool = false) { (self.maker, self.isInBubble) = (maker, isInBubble) }
+    init(maker: TextMaker, isInBubble: Bool = false, heightOnly: Bool = false) {
+        (self.maker, self.isInBubble, self.heightOnly) = (maker, isInBubble, heightOnly)
+    }
+
+    func layout(width: CGFloat) -> RowLayout {
+        RowLayout(width: width, height: y, pieces: pieces, targets: targets)
+    }
 
     mutating func add(_ text: TextBox, x: CGFloat) {
+        guard !heightOnly else { return }
         pieces.append(.text(text, CGPoint(x: x, y: y)))
         targets += text.links.map { .init(box: $0.0.offsetBy(dx: x, dy: y), action: .link($0.1), hint: $0.1.hasPrefix("matter-moka:") ? nil : $0.1) }
     }
 
     mutating func nameLine(_ row: MessageRow, x: CGFloat, room: CGFloat, time day: String? = nil) {
+        let singleLine: CGFloat = 21
+        if heightOnly, day == nil { return y += singleLine }
         let name = TextBox(maker.plain(row.author, size: 14, weight: .semibold), width: room - (row.isBot || !row.priority.isEmpty || row.isEdited || row.isPinned ? 130 : 60), lineHeight: 20, mostLines: 1)
         add(name, x: x)
         targets.append(.init(box: CGRect(x: x, y: y, width: name.size.width, height: 20), action: .person(row.authorId)))
@@ -48,7 +58,7 @@ struct Sheet {
             return y += 18
         }
         add(TextBox(maker.plain(words, size: 11.5, .tertiary), width: max(80, x + room - end), lineHeight: 20, mostLines: 1), x: end)
-        y += 21
+        y += singleLine
     }
 
     /// The words, pictures and files.
@@ -92,7 +102,7 @@ struct Sheet {
         case .item(let marker, let checked):
             if let checked {
                 pieces.append(.symbol(checked ? "checkmark.square.fill" : "square", CGRect(x: left + 1, y: y + 3, width: 14, height: 14), checked ? .mark : .tertiary))
-            } else {
+            } else if !heightOnly {
                 let sign = TextBox(maker.plain(marker.isEmpty ? "•" : marker, .secondary), width: 60, lineHeight: TextMaker.lineHeight)
                 pieces.append(.text(sign, CGPoint(x: left + (marker.isEmpty ? 4 : 0), y: y)))
             }
@@ -395,14 +405,15 @@ struct Sheet {
         }
         let signs = TextMaker(ink: maker.ink)
         for reaction in reactions {
-            let sign = reaction.emoji.map { TextBox(signs.text([Span(text: "", bold: false, italic: false, strike: false, code: false, link: nil, mention: false, isMe: false, emoji: $0)], size: 13), width: 60, lineHeight: 20, mostLines: 1) }
+            var sign = reaction.emoji.map { TextBox(signs.text([Span(text: "", bold: false, italic: false, strike: false, code: false, link: nil, mention: false, isMe: false, emoji: $0)], size: 13), width: 60, lineHeight: 20, mostLines: 1) }
                 ?? TextBox(signs.plain(reaction.glyph.isEmpty ? ":\(reaction.name):" : reaction.glyph, size: reaction.glyph.isEmpty ? 12 : 15), width: 140, lineHeight: 20, mostLines: 1)
+            sign.isReactionIcon = reaction.emoji != nil
             let count = TextBox(signs.plain("\(reaction.count)", size: 12.5, weight: .semibold, reaction.isMine ? .text : .secondary), width: 60, lineHeight: 16)
             let box = place(sign.size.width + count.size.width + 23)
             pieces.append(.box(box, corner: high / 2, reaction.isMine ? .mine : .selected, border: reaction.isMine ? .mark : nil))
             pieces.append(.text(sign, CGPoint(x: box.minX + 9, y: box.midY - sign.size.height / 2)))
             pieces.append(.text(count, CGPoint(x: box.minX + sign.size.width + 14, y: box.minY + 5)))
-            targets.append(.init(box: box, action: .react(reaction.name), hint: Self.names(reaction)))
+            targets.append(.init(box: box, action: .react(reaction.name)))
         }
         let more = place(36)
         pieces.append(.box(more, corner: high / 2, .raised))
@@ -410,11 +421,6 @@ struct Sheet {
         pieces.append(.symbol("plus", CGRect(x: more.minX + 22, y: more.minY + 4, width: 8, height: 8), .secondary))
         targets.append(.init(box: more, action: .chooseReaction, hint: "React"))
         y += high
-    }
-
-    private static func names(_ reaction: EmojiReaction) -> String {
-        let rest = Int(reaction.count) - reaction.people.count
-        return reaction.people.joined(separator: ", ") + (rest > 0 ? " and \(rest) more" : "") + " · :\(reaction.name):"
     }
 }
 

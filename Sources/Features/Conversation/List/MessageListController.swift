@@ -14,7 +14,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     /// Whether messages have gone under what stands above the list.
     var startLeft: (Bool) -> Void = { _ in }
     private var hasLeftStart = false
-    /// The row under the pointer and its place in the scroll view.
+    let reactions: ReactionHover
     /// The message under the pointer, where it is, and how far down the pointer is.
     var hovered: (MessageRow?, CGRect, CGFloat) -> Void = { _, _, _ in }
     var act: (RowLayout.Action, MessageRow) -> Void = { _, _ in }
@@ -22,11 +22,17 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     var menu: (MessageRow, CGPoint) -> Void = { _, _ in }
     var seen: (Int64) -> Void = { _ in }
     var nearsStart: () -> Void = {}
-    var isHidden = false { didSet { if oldValue, !isHidden { reportSeen() } } }
+    var isHidden = false {
+        didSet {
+            guard oldValue != isHidden else { return }
+            if isHidden { reactions.clear() } else { reportSeen() }
+        }
+    }
     /// A panel stands over the list. What moves the pointer there is not meant for a message.
     var isCovered = false {
         didSet {
             guard isCovered != oldValue else { return }
+            if isCovered { reactions.clear() }
             table.enumerateAvailableRowViews { row, _ in (row.view(atColumn: 0) as? MessageRowView)?.isCovered = isCovered }
             // Not while the views are being updated: the bar over the message goes with it.
             DispatchQueue.main.async { [weak self] in self?.hover() }
@@ -48,9 +54,12 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     private var initial: [MessageRow]?
     private var measure: RowMeasure
     private let pictures: Pictures
+    private let artwork = RowArtwork()
     /// Layouts of rows that are or were just on screen. The rest is made again when it comes near.
     private let layouts = NSCache<NSString, RowLayout>()
     private var waiting: [ListChanges] = []
+    /// Shares storage with the conversation. Only the last queued change can use it.
+    private var latest: [MessageRow]?
     private var work: Task<Void, Never>?
     private var hoveredRow = -1
     private var shares: [String: Double] = [:]
@@ -58,7 +67,8 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     /// Nothing floats over a message while they run past: it would lay the pane out for every frame.
     private var isScrolling = false
 
-    init(measure: RowMeasure, pictures: Pictures) {
+    init(measure: RowMeasure, pictures: Pictures, reactions: ReactionHover = ReactionHover()) {
+        self.reactions = reactions
         (self.measure, self.pictures) = (measure, pictures)
         super.init()
         layouts.countLimit = 128
@@ -76,7 +86,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         table.dataSource = self
         table.delegate = self
         table.setAccessibilityLabel("Messages")
-        table.pointerMoved = { [weak self] in self?.hover() }
+        table.pointerMoved = { [weak self] in self?.hover(at: $0) }
         scroll.documentView = table
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -90,6 +100,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     }
 
     func stop() {
+        reactions.clear()
         work?.cancel()
         player?.stop()
         pictures.watchers[ObjectIdentifier(self)] = nil
@@ -128,15 +139,18 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
 
     /// A fresh list supersedes any changes still on the way from an earlier visit.
     func start(with rows: [MessageRow]) {
+        reactions.clear()
         guard !rows.isEmpty || !self.rows.isEmpty || work != nil else { return }
         work?.cancel()
         work = nil
         waiting.removeAll()
+        latest = nil
         initial = rows
         next()
     }
 
-    func apply(_ changes: ListChanges) {
+    func apply(_ changes: ListChanges, rows: [MessageRow]) {
+        latest = rows
         waiting.append(changes)
         next()
     }
@@ -180,12 +194,15 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
                         then commit: @escaping @MainActor (MessageListController, RowHeights) -> Void) {
         let measure = measure
         guard rows.count > 250 else { return commit(self, RowHeights(rows, by: measure, keeping: range)) }
-        work = Task(priority: .userInitiated) { [weak self] in
-            guard let result = await RowHeights.measure(rows, by: measure, keeping: range),
-                  let self, !Task.isCancelled else { return }
-            work = nil
-            commit(self, result)
-            next()
+        // Start measuring while the main actor is laying out the other panes.
+        work = Task.detached(priority: .userInitiated) { [weak self] in
+            guard let result = await RowHeights.measure(rows, by: measure, keeping: range) else { return }
+            await MainActor.run { [weak self] in
+                guard let self, !Task.isCancelled else { return }
+                self.work = nil
+                commit(self, result)
+                self.next()
+            }
         }
     }
 
@@ -194,8 +211,11 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         let place = isFirst ? .end : readingPlace()
         // applied visits insertions first and updates second, just as they were measured.
         var sizes = result.values.makeIterator()
-        guard let newRows = changes.applied(to: rows, make: \.row),
-              let newHeights = changes.applied(to: heights, make: { _ in sizes.next()! }) else { return }
+        let snapshot = waiting.isEmpty ? latest : nil
+        if waiting.isEmpty { latest = nil }
+        guard let newHeights = changes.applied(to: heights, make: { _ in sizes.next()! }),
+              let newRows = snapshot ?? changes.applied(to: rows, make: \.row),
+              newRows.count == newHeights.count else { return }
         (rows, heights) = (newRows, newHeights)
         previous = nil
         drawn = measure
@@ -227,7 +247,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         } else {
             show(place)
         }
-        scrolled()
+        updateVisible(refreshing: !isFirst)
     }
 
     // MARK: Looks
@@ -249,6 +269,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     }
 
     private func resize(_ result: RowHeights) {
+        reactions.clear()
         let place = readingPlace()
         let old = drawn
         if let old { previous = (old, heights) }
@@ -293,15 +314,25 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
 
     func tableView(_ table: NSTableView, viewFor _: NSTableColumn?, row: Int) -> NSView? {
         let id = NSUserInterfaceItemIdentifier("message")
-        let view = table.makeView(withIdentifier: id, owner: nil) as? MessageRowView ?? MessageRowView(frame: .zero)
-        view.identifier = id
+        let view: MessageRowView
+        if let reused = table.makeView(withIdentifier: id, owner: nil) as? MessageRowView {
+            view = reused
+        } else {
+            view = MessageRowView(frame: .zero)
+            view.identifier = id
+            view.artwork = artwork
+        }
         let message = rows[row]
-        view.act = { [weak self] in self?.act($0, message) }
+        view.act = { [weak self] in
+            self?.reactions.clear()
+            self?.act($0, message)
+        }
         view.askedForMenu = { [weak self, weak view] point in
             guard let self, let view else { return }
+            reactions.clear()
             menu(message, view.convert(point, to: scroll))
         }
-        view.isHovered = row == hoveredRow
+        view.setHovered(row == hoveredRow)
         view.isAcross = measure.style == .rows
         view.isCovered = isCovered
         view.isPointed = message.id == pointed && !message.id.isEmpty
@@ -346,6 +377,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         isRolling = false
         let start = scroll.contentView.bounds.minY, way = end - start, screen = scroll.contentView.bounds.height
         guard isAnimated, way > 1, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, scroll.window != nil else { return move(to: end) }
+        reactions.clear()
         setAtEnd(true)
         isRolling = true
         let roll = rolls, stretch = min(way / 2, screen * 2.2)
@@ -390,6 +422,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
 
     /// The pane got higher or lower.
     func heightChanged() {
+        reactions.clear()
         let place = readingPlace()
         fit()
         show(place)
@@ -413,15 +446,22 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         hover()
     }
 
-    @objc private func scrolled() {
-        guard !rows.isEmpty else { return }
+    @objc private func scrolled() { updateVisible(refreshing: false) }
+
+    private func updateVisible(refreshing: Bool) {
+        guard !rows.isEmpty else { return reactions.clear() }
         noticeStart()
         let visible = scroll.contentView.bounds
         guard !isRolling else { return }
         setAtEnd(visible.maxY >= table.frame.height + scroll.contentInsets.bottom - 40)
         if visible.minY < 900 { nearsStart() }
         reportSeen()
-        hover()
+        // A same-size edit elsewhere leaves the pointer on the same button.
+        if refreshing, reactions.hit != nil {
+            hover(at: table.pointer, refreshing: true)
+        } else {
+            hover()
+        }
     }
 
     private func noticeStart() {
@@ -445,9 +485,9 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         seen(rows[last].timeMs)
     }
 
-    private func hover() {
+    private func hover(at location: CGPoint? = nil, refreshing: Bool = false) {
         var row = -1, down: CGFloat = 0
-        if table.isPointerInside, !isScrolling, !isHidden, !isCovered, let pointer = table.window?.mouseLocationOutsideOfEventStream {
+        if table.isPointerInside, !isScrolling, !isHidden, !isCovered, let pointer = location ?? table.window?.mouseLocationOutsideOfEventStream {
             // Not what lies under the glass.
             let y = scroll.convert(pointer, from: nil).y
             down = y
@@ -455,14 +495,26 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         }
         let index = row >= 0 && row < rows.count && rows[row].kind == .message ? row : -1
         if index != hoveredRow {
-            (table.view(atColumn: 0, row: hoveredRow, makeIfNecessary: false, in: rows.count) as? MessageRowView)?.isHovered = false
+            let animated = location != nil || !table.isPointerInside
+            (table.view(atColumn: 0, row: hoveredRow, makeIfNecessary: false, in: rows.count) as? MessageRowView)?.setHovered(false, animated: animated)
             hoveredRow = index
-            (table.view(atColumn: 0, row: index, makeIfNecessary: false, in: rows.count) as? MessageRowView)?.isHovered = true
+            (table.view(atColumn: 0, row: index, makeIfNecessary: false, in: rows.count) as? MessageRowView)?.setHovered(true, animated: animated)
         }
         let isBubble = measure.style != .rows
-        if index < 0 || isBubble && table.view(atColumn: 0, row: index, makeIfNecessary: false, in: rows.count) == nil { return hovered(nil, .zero, 0) }
+        if index < 0 || isBubble && table.view(atColumn: 0, row: index, makeIfNecessary: false, in: rows.count) == nil {
+            reactions.clear()
+            return hovered(nil, .zero, 0)
+        }
         // As high as the row, and as wide as what is written in it.
-        let place = table.convert(table.rect(ofRow: index), to: scroll), drawn = layout(of: index).drawnBounds
+        let place = table.convert(table.rect(ofRow: index), to: scroll), layout = layout(of: index)
+        let drawn = layout.drawnBounds
+        // Only an actual pointer movement can start a preview. Scrolling the
+        // table under a resting pointer should never start one.
+        if let location, !isRolling, !rows[index].reactions.isEmpty {
+            reactions.point(at: scroll.convert(location, from: nil), in: place, layout: layout, row: rows[index], refreshing: refreshing)
+        } else {
+            reactions.clear()
+        }
         hovered(rows[index], CGRect(x: place.minX + drawn.minX, y: place.minY, width: drawn.width, height: place.height), down)
     }
 }
@@ -476,12 +528,13 @@ private extension NSTableView {
 
 /// A table that says when the pointer moves over it.
 final class HoverTable: NSTableView {
-    var pointerMoved: () -> Void = {}
-    private(set) var isPointerInside = false
+    var pointerMoved: (CGPoint?) -> Void = { _ in }
+    private(set) var pointer: CGPoint?
+    var isPointerInside: Bool { pointer != nil }
 
     /// AppKit draws several screens ahead, each some megabytes. Rows are quick to draw, so less will do.
     override func prepareContent(in rect: NSRect) {
-        super.prepareContent(in: rect.intersection(visibleRect.insetBy(dx: 0, dy: -350)))
+        super.prepareContent(in: rect.intersection(visibleRect.insetBy(dx: 0, dy: -180)))
     }
 
     override func updateTrackingAreas() {
@@ -490,7 +543,14 @@ final class HoverTable: NSTableView {
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
 
-    override func mouseEntered(with event: NSEvent) { (isPointerInside = true, pointerMoved()).1 }
-    override func mouseMoved(with event: NSEvent) { (isPointerInside = true, pointerMoved()).1 }
-    override func mouseExited(with event: NSEvent) { (isPointerInside = false, pointerMoved()).1 }
+    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+    override func mouseMoved(with event: NSEvent) {
+        pointer = event.locationInWindow
+        pointerMoved(pointer)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        pointer = nil
+        pointerMoved(nil)
+    }
 }

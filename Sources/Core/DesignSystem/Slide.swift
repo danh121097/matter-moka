@@ -58,12 +58,19 @@ public enum Slide {
     private static func noteStart() {
         guard !isTimed else { return }
         isTimed = true
-        // After Core Animation has committed, which it does at two million.
-        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue, false, 3_000_000) { _, _ in
-            MainActor.assumeIsolated { began = CACurrentMediaTime() }
-        }
-        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        afterDisplay { began = CACurrentMediaTime() }
     }
+}
+
+/// Once Core Animation has committed this turn's drawing, even if an animation continues.
+@MainActor
+package func afterDisplay(_ action: @escaping @MainActor () -> Void) {
+    // Core Animation commits at order two million.
+    let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+    let observer = CFRunLoopObserverCreateWithHandler(nil, activities, false, 3_000_000) { _, _ in
+        MainActor.assumeIsolated(action)
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
 }
 
 /// Holds a part of a pane in a layer of its own, which slides.

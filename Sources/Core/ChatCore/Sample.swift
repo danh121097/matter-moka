@@ -2,8 +2,8 @@ import ChatBridge
 import Foundation
 
 public extension ChatStore {
-    /// Made-up people, channels and `count` messages, without a server.
-    static func sample(messages count: Int = 10_000) -> ChatStore {
+    /// A nil count leaves the channel ready for a history being prepared in parallel.
+    static func sample(messages count: Int? = 10_000) -> ChatStore {
         func channel(_ id: String, _ kind: ChannelKind = .public, unread: Bool = false, mentions: UInt32 = 0, person: String? = nil,
                      name: String? = nil, purpose: String = "", preview: String = "") -> ChannelRow {
             ChannelRow(id: id, kind: kind, name: name ?? id, shortName: id, purpose: purpose, personId: person, isUnread: unread, mentions: mentions,
@@ -31,7 +31,7 @@ public extension ChatStore {
             .connection(link: .online)
         ])
         store.open(channel: "product-launch")
-        store.fill(messages: count)
+        if let count { store.fill(messages: count) }
         return store
     }
 
@@ -44,16 +44,53 @@ public extension ChatStore {
         (line.key, line.kind, line.isRoot) = ("replies", .replies, false)
         line.replies = Replies(count: 4, lastMs: 0, people: [], names: [], isFollowing: true)
         let rows = [root, line] + all.suffix(4)
-        let changes = ListChanges(removed: [], inserted: rows.enumerated().map { PlacedRow(index: UInt32($0.offset), row: $0.element) }, updated: [], count: UInt32(rows.count), startsOver: true)
-        take([.event(.messages(place: thread.id, changes: changes))])
+        thread.replace(with: rows)
     }
 
     /// Fills the open channel with made-up messages.
     func fill(messages count: Int) {
-        let rows = sampleRows(count: UInt32(count))
-        let changes = ListChanges(removed: [], inserted: rows.enumerated().map { PlacedRow(index: UInt32($0.offset), row: $0.element) },
-                                  updated: [], count: UInt32(rows.count), startsOver: true)
+        guard channel != nil else { return }
+        fill(rows: Self.sampleHistory(count))
+    }
+
+    package nonisolated static func sampleHistory(_ count: Int) -> [MessageRow] {
+        let sample = SampleChannel()
+        sample.buffer.with { $0.rows.reserveCapacity(count + 8 + count / 64) }
+        sampleChannel(count: UInt32(count), listener: sample)
+        return sample.buffer.with { $0.rows }
+    }
+
+    package func fill(rows: [MessageRow]) {
         guard let channel else { return }
-        take([.event(.messages(place: channel.id, changes: changes)), .event(.history(place: channel.id, atStart: true, atEnd: true, failed: false))])
+        channel.replace(with: rows)
+        channel.history(atStart: true, failed: false)
+    }
+}
+
+private final class SampleChannel: SampleListener {
+    /// The synthetic channel has a small vocabulary. Share identical values
+    /// during this load, never rows, IDs or time stamps.
+    struct Buffer {
+        var rows: [MessageRow] = []
+        var bodies = Set<[TextBlock]>()
+        var reactions = Set<[EmojiReaction]>()
+        var files = Set<[FileRow]>()
+        var links = Set<LinkCard>()
+        var replies = Set<Replies>()
+    }
+
+    let buffer = LockedValue(Buffer())
+
+    func append(rows batch: [MessageRow]) {
+        buffer.with { buffer in
+            for var row in batch {
+                row.blocks = buffer.bodies.insert(row.blocks).memberAfterInsert
+                if !row.reactions.isEmpty { row.reactions = buffer.reactions.insert(row.reactions).memberAfterInsert }
+                if !row.files.isEmpty { row.files = buffer.files.insert(row.files).memberAfterInsert }
+                if let link = row.link { row.link = buffer.links.insert(link).memberAfterInsert }
+                if let replies = row.replies { row.replies = buffer.replies.insert(replies).memberAfterInsert }
+                buffer.rows.append(row)
+            }
+        }
     }
 }

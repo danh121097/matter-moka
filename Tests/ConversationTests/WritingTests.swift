@@ -118,7 +118,7 @@ struct WritingTests {
         }
         let first = try #require(host())
         #expect(list.table.row(for: first) == 2)
-        list.apply(ListChanges(removed: [], inserted: [PlacedRow(index: 0, row: rows[5])], updated: [], count: 6, startsOver: false))
+        list.apply(ListChanges(removed: [], inserted: [PlacedRow(index: 0, row: rows[5])], updated: [], count: 6, startsOver: false), rows: [rows[5]] + rows.prefix(5))
         #expect(host().map(list.table.row) == 3)
     }
 

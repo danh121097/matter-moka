@@ -1,6 +1,6 @@
 //! What changed between two lists of rows, so that a new message draws one row and not all.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::rows::MessageRow;
 
@@ -47,27 +47,28 @@ pub fn diff(old: &[MessageRow], new: &[MessageRow]) -> ListChanges {
             met.push((at, was));
         }
     }
-    let stay = rising(&met);
-    let kept_old: HashSet<usize> = stay.iter().map(|&(_, was)| was).collect();
-    let kept_new: HashMap<usize, usize> = stay.into_iter().collect();
+    let stay = rising(met);
     let mut changes = ListChanges {
         count: new.len() as u32,
         starts_over: old.is_empty(),
         ..Default::default()
     };
+    // Both positions rise. Walk the pairs backwards for removals and forwards for edits.
+    let mut kept_old = stay.iter().rev().map(|&(_, was)| was).peekable();
     changes.removed = (0..old.len())
         .rev()
-        .filter(|at| !kept_old.contains(at))
+        .filter(|at| kept_old.next_if_eq(at).is_none())
         .map(|at| at as u32)
         .collect();
+    let mut kept_new = stay.into_iter().peekable();
     for (at, row) in new.iter().enumerate() {
         let placed = || PlacedRow {
             index: at as u32,
             row: row.clone(),
         };
-        match kept_new.get(&at) {
+        match kept_new.next_if(|&(now, _)| now == at) {
             None => changes.inserted.push(placed()),
-            Some(&was) if old[was] != *row => changes.updated.push(placed()),
+            Some((_, was)) if old[was] != *row => changes.updated.push(placed()),
             Some(_) => {}
         }
     }
@@ -75,9 +76,9 @@ pub fn diff(old: &[MessageRow], new: &[MessageRow]) -> ListChanges {
 }
 
 /// The longest part of `pairs` whose second numbers rise.
-fn rising(pairs: &[(usize, usize)]) -> Vec<(usize, usize)> {
+fn rising(pairs: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
     if pairs.is_sorted_by(|a, b| a.1 < b.1) {
-        return pairs.to_vec();
+        return pairs;
     }
     let mut ends: Vec<usize> = Vec::new();
     let mut before = vec![None; pairs.len()];

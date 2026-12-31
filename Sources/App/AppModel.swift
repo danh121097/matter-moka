@@ -35,14 +35,37 @@ final class AppModel {
 
     var store: ChatStore? { if case .chat(let store) = screen { store } else { nil } }
 
+    // The sample channel can be built while AppKit prepares the window.
+    private static var history: Task<[MessageRow], Never>?
+
+    static func prepareSample() {
+        guard let place = CommandLine.arguments.firstIndex(of: "--sample") else { return }
+        let what = CommandLine.arguments.dropFirst(place + 1).first
+        guard what != "sign-in" else { return }
+        let count = what.flatMap(Int.init) ?? 10_000
+        history = Task.detached(priority: .userInitiated) { ChatStore.sampleHistory(count) }
+    }
+
     func start() {
-        if let place = CommandLine.arguments.firstIndex(of: "--sample") {
-            let what = CommandLine.arguments.dropFirst(place + 1).first
-            // To look at the form without signing out of the app one uses.
-            if what == "sign-in" { return askToSignIn(nil) }
-            screen = .chat(.sample(messages: what.flatMap(Int.init) ?? 10_000))
+        if let history = Self.history {
+            let sample = ChatStore.sample(messages: nil)
+            Task {
+                let rows = await history.value
+                Self.history = nil
+                guard !history.isCancelled else { return }
+                sample.fill(rows: rows)
+                screen = .chat(sample)
+                if SpeedCheck.isWanted { await SpeedCheck().run(on: sample) }
+            }
             return
         }
+        // Measurement opens and fills threads. Never let it reach a saved session.
+        if SpeedCheck.isWanted {
+            print("--measure requires a sample channel")
+            exit(1)
+        }
+        // To look at the form without signing out of the app one uses.
+        if CommandLine.arguments.contains("--sample") { return askToSignIn(nil) }
         Task {
             let vault = vault
             // The Keychain may ask the person first, which must not stop the window.
@@ -98,7 +121,10 @@ final class AppModel {
 
     func setActive(_ isActive: Bool) { store?.setActive(isActive) }
     func reconnect() { store?.reconnect() }
-    func prepareToQuit() { store?.prepareToQuit() }
+    func prepareToQuit() {
+        Self.history?.cancel()
+        store?.prepareToQuit()
+    }
 
     func show(channel: String, thread: String) {
         store?.open(channel: channel)

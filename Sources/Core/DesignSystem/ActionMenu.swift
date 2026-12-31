@@ -110,7 +110,6 @@ public struct MenuLine<Sign: View>: View {
     private let hasMore: Bool
     private let sign: Sign
     private let action: () -> Void
-    @State private var isHovered = false
     @Environment(\.theme) private var theme
 
     public init(title: String, keys: String = "", isChosen: Bool = false, isRed: Bool = false, isStrong: Bool = false, hasMore: Bool = false,
@@ -132,13 +131,11 @@ public struct MenuLine<Sign: View>: View {
             .foregroundStyle(theme.color(isRed ? .red : .text))
             .padding(.horizontal, 10)
             .frame(height: 32)
-            .background(theme.color(isRed ? .redGround : .hover).opacity(isHovered ? 1 : 0), in: .rounded(9))
             .contentShape(.rect)
+            .hoverPlate(color: isRed ? .redGround : .hover)
         }
         .buttonStyle(.bare)
         .padding(.horizontal, 6)
-        .onHover { isHovered = $0 }
-        .animation(Movement.quick, value: isHovered)
         .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 }

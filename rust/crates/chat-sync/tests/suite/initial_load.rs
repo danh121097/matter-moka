@@ -293,7 +293,15 @@ async fn a_deleted_draft_stays_deleted_after_restart_with_sync_off() {
         .instead(json!([{"user_id": ME, "category": "advanced_settings",
             "name": "sync_drafts", "value": "false"}]))
         .await;
-    posts::delete_draft(store.conn(), "a", "").unwrap();
+    // Simulate a cache from before clears kept their timestamp. The sync
+    // setting alone must prevent the server copy from coming back.
+    store
+        .conn()
+        .execute(
+            "DELETE FROM drafts WHERE channel_id = 'a' AND root_id = ''",
+            [],
+        )
+        .unwrap();
     drop(store);
 
     start().await;

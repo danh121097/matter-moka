@@ -463,16 +463,37 @@ fn drafts_per_channel_and_thread() {
 
     // An older copy (say, from another device's late sync) does not win.
     posts::upsert_draft(conn, &draft("", "stale", 5)).unwrap();
+    posts::upsert_draft(conn, &draft("", "", 5)).unwrap();
     assert_eq!(
         posts::draft(conn, "c", "").unwrap().unwrap().message,
         "channel draft"
     );
 
-    // Clearing the text deletes it.
-    posts::upsert_draft(conn, &draft("", "", 20)).unwrap();
+    // A clear wins a tie and leaves the thread alone.
+    let mut clear = draft("", "", 20);
+    clear.props.insert("preview".into(), "discarded".into());
+    posts::upsert_draft(conn, &clear).unwrap();
+    posts::upsert_draft(conn, &draft("", "late", 20)).unwrap();
     assert!(posts::draft(conn, "c", "").unwrap().is_none());
-    posts::delete_draft(conn, "c", "root").unwrap();
-    assert!(posts::draft(conn, "c", "root").unwrap().is_none());
+    assert_eq!(
+        posts::drafts(conn).unwrap(),
+        [draft("root", "thread draft", 10)]
+    );
+    let props: String = conn
+        .query_row("SELECT props FROM drafts WHERE root_id = ''", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(props, "{}");
+
+    // Even an attachment alone is a new draft. A late clear cannot hide it.
+    let files = Draft {
+        file_ids: vec!["f1".into()],
+        ..draft("", "", 21)
+    };
+    posts::upsert_draft(conn, &files).unwrap();
+    posts::upsert_draft(conn, &clear).unwrap();
+    assert_eq!(posts::draft(conn, "c", "").unwrap(), Some(files));
 }
 
 #[test]

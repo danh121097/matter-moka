@@ -44,6 +44,7 @@ public final class ChatStore {
     /// What a message said before, for the page that shows it.
     public private(set) var versions: (postID: String, all: [Version])?
     public private(set) var versionsFailed: String?
+    @ObservationIgnored private var versionsPostID: String?
     /// Goes up whenever the person asks for a place, also for the one they are at.
     public private(set) var visits = 0
     @ObservationIgnored private var isChoosingPeople = false
@@ -309,6 +310,7 @@ public final class ChatStore {
     public var everybodyKnown: [Person] { people.values.filter { $0.id != me.id }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending } }
 
     public func loadVersions(of row: MessageRow) {
+        versionsPostID = row.id
         (versions, versionsFailed) = (nil, nil)
         workspace?.loadVersions(postId: row.id)
     }
@@ -442,7 +444,7 @@ public final class ChatStore {
         case .apps(let apps): mine.take(apps)
         case .directory(let people) where !isChoosingPeople: _ = people // The panel is closed again.
         case .directory(let people): directory = people.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        case .versions(let postID, let all): versions = (postID, all)
+        case .versions(let postID, let all): if versionsPostID == postID { versions = (postID, all) }
         case .fetched(let id, let path, let reason): files.take(id, path: path, reason: reason)
         case .editRefused(let postID, let reason):
             edits.refused(postID)
@@ -472,7 +474,7 @@ public final class ChatStore {
             case .members: if members?.failed(reason) == true { told = reason }
             case .outsiders: break // The people who are in are there all the same.
             case .directory: directory = isChoosingPeople ? everybodyKnown : nil
-            case .versions: versionsFailed = reason
+            case .versions(let postID): if versionsPostID == postID { versionsFailed = reason }
             case .devices: mine.failed(reason)
             }
         case .teams(let teams, let chosen):

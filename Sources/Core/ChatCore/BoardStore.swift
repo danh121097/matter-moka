@@ -91,7 +91,7 @@ extension ConversationStore {
     /// Messages that stand somewhere else than in their conversation.
     static func of(_ rows: [MessageRow]) -> ConversationStore {
         let new = ConversationStore(id: "shelf", channelID: "shelf", workspace: nil, edits: KeptEdits())
-        new.apply(ListChanges(removed: [], inserted: rows.enumerated().map { PlacedRow(index: UInt32($0.offset), row: $0.element) }, updated: [], count: UInt32(rows.count), startsOver: true))
+        new.replace(with: rows)
         return new
     }
 }

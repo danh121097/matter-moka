@@ -2,16 +2,18 @@ import AppKit
 import ChatCore
 import DesignSystem
 
-/// Draws one row from its layout, in a single layer. There are only as many of these as fit on the screen.
+/// Draws one row from its layout. There are only as many of these as fit on the screen.
 final class MessageRowView: NSView, NSViewToolTipOwner {
+    lazy var artwork = RowArtwork()
     var act: (RowLayout.Action) -> Void = { _ in }
     var askedForMenu: (NSPoint) -> Void = { _ in }
 
     private var row: RowLayout?
-    private let ground = CALayer()
+    /// Format participant names only when VoiceOver asks for the actions.
+    private var reactions: [EmojiReaction] = []
     private let sheet = CALayer()
     /// Over the marked words. A layer of its own, so that nothing is drawn again while one marks.
-    private let marker = CAShapeLayer()
+    private var marker: CAShapeLayer?
     private var selection: ClosedRange<RowLayout.Spot>? { didSet { if selection != oldValue { showSelection() } } }
     /// Where the marking began: a place, or a whole word or paragraph.
     private var origin: ClosedRange<RowLayout.Spot>?
@@ -31,9 +33,8 @@ final class MessageRowView: NSView, NSViewToolTipOwner {
         super.init(frame: frame)
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
-        layer?.addSublayer(ground)
         layer?.addSublayer(sheet)
-        layer?.addSublayer(marker)
+        setAccessibilityRole(.staticText)
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
@@ -45,8 +46,10 @@ final class MessageRowView: NSView, NSViewToolTipOwner {
 
     /// Shows a player over the still it belongs to, or takes one away that was for another row.
     func host(_ player: InlinePlayer?) {
-        for view in subviews where view !== player?.view { view.removeFromSuperview() }
-        guard let player, let place = row?.place(of: player.file) else { return subviews.forEach { $0.removeFromSuperview() } }
+        guard let player, let place = row?.place(of: player.file) else {
+            return subviews.forEach { $0.removeFromSuperview() }
+        }
+        for view in subviews where view !== player.view { view.removeFromSuperview() }
         if player.view.superview !== self { addSubview(player.view) }
         player.view.frame = place
     }
@@ -54,17 +57,27 @@ final class MessageRowView: NSView, NSViewToolTipOwner {
     /// Something stands over the list, so the cursor is not for what is written here.
     var isCovered = false { didSet { if isCovered != oldValue { window?.invalidateCursorRects(for: self) } } }
     var isPointed = false { didSet { if isPointed != oldValue { showGround() } } }
-    var isHovered = false { didSet { if isHovered != oldValue { showGround() } } }
+    private var isHovered = false
+
+    func setHovered(_ hovered: Bool, animated: Bool = false) {
+        guard isHovered != hovered else { return }
+        isHovered = hovered
+        showGround(animated: animated)
+    }
 
     func show(_ layout: RowLayout, row message: MessageRow, ink: Ink, pictures: Pictures) {
         emoji = pictures.emojiForRow()
-        let isSame = key == message.key && row?.words.map(\.text.string) == layout.words.map(\.text.string)
+        reactions = message.reactions
+        // The table can reuse this view between mouse down and mouse up.
+        if key != message.key { pressed = nil }
+        let wasMarking = selection != nil || origin != nil
+        let keepMark = wasMarking && key == message.key && row?.words.map(\.text.string) == layout.words.map(\.text.string)
         (self.row, self.ink, self.pictures, key) = (layout, ink, pictures, message.key)
-        if isSame { showSelection() } else { unselect() }
+        if keepMark { showSelection() }
+        else if wasMarking { unselect() }
         // Files say with a ring how far they are.
         alphaValue = message.state == .sending && message.files.isEmpty ? 0.55 : 1
         setAccessibilityElement(message.kind != .day && message.kind != .replies)
-        setAccessibilityRole(.staticText)
         setAccessibilityLabel(message.spoken)
         needsDisplay = true
         window?.invalidateCursorRects(for: self)
@@ -74,7 +87,9 @@ final class MessageRowView: NSView, NSViewToolTipOwner {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        layer?.removeAnimation(forKey: "hover")
         emoji = { _ in nil }
+        reactions = []
     }
 
     // MARK: Drawing
@@ -92,9 +107,31 @@ final class MessageRowView: NSView, NSViewToolTipOwner {
         let place = layout.drawnBounds.intersection(CGRect(origin: .zero, size: CGSize(width: layout.width, height: layout.height))).integral
         sheet.frame = place
         sheet.contentsScale = scale
-        sheet.contents = RowCanvas.draw(place, scale: scale) { context in
-            let painter = RowPainter(context: context, ink: ink, pictures: pictures, emoji: emoji, share: share)
-            layout.pieces.forEach(painter.paint)
+        func paint(_ area: CGRect, _ pieces: ArraySlice<RowLayout.Piece>, on layer: CALayer) {
+            layer.contents = RowCanvas.draw(area, scale: scale) { context in
+                let painter = RowPainter(context: context, artwork: artwork, scale: scale, ink: ink, pictures: pictures, emoji: emoji, share: share)
+                pieces.forEach(painter.paint)
+            }
+        }
+        // A large empty photo below the words needs only a flat colour. Leave the
+        // sheet at full size so the same arrival transition covers both parts.
+        if case .image(let id, let box, .fill) = layout.pieces.last,
+           box.height >= 120, place.contains(box),
+           layout.pieces.dropLast().allSatisfy({ $0.bounds.maxY + 4 <= box.minY }),
+           pictures.image(id) == nil {
+            let top = CALayer(), tile = CALayer()
+            let area = CGRect(x: place.minX, y: place.minY, width: place.width, height: floor(box.minY - place.minY))
+            top.frame = CGRect(origin: .zero, size: area.size)
+            top.contentsScale = scale
+            paint(area, layout.pieces.dropLast(), on: top)
+            tile.frame = box.offsetBy(dx: -place.minX, dy: -place.minY)
+            tile.backgroundColor = ink[.raised]
+            tile.cornerRadius = 14
+            sheet.contents = nil
+            sheet.sublayers = [top, tile]
+        } else {
+            if sheet.sublayers != nil { sheet.sublayers = nil }
+            paint(place, layout.pieces[...], on: sheet)
         }
         showSkeletons(layout, pictures, isDark: ink.isDark)
         showGround()
@@ -122,25 +159,37 @@ final class MessageRowView: NSView, NSViewToolTipOwner {
     }
 
     /// The ground under the pointer is a colour behind the drawing, so nothing is drawn again for it.
-    private func showGround() {
+    private func showGround(animated: Bool = false) {
+        // A bubble has a ground of its own.
+        let color = isPointed ? ink?[.wash] : isHovered && isAcross ? ink?[.raised] : nil
+        guard let layer, layer.backgroundColor != color else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        ground.frame = bounds
-        // A bubble has a ground of its own.
-        ground.backgroundColor = isPointed ? ink?[.wash] : isHovered && isAcross ? ink?[.raised] : nil
+        if animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let fade = CABasicAnimation(keyPath: "backgroundColor")
+            fade.fromValue = layer.presentation()?.backgroundColor ?? layer.backgroundColor ?? color?.copy(alpha: 0)
+            fade.toValue = color ?? layer.backgroundColor?.copy(alpha: 0)
+            fade.duration = Movement.quickDuration
+            fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            layer.add(fade, forKey: "hover")
+        } else {
+            layer.removeAnimation(forKey: "hover")
+        }
+        layer.backgroundColor = color
         CATransaction.commit()
-    }
-
-    override func layout() {
-        super.layout()
-        showGround()
     }
 
     /// The table keeps rows it does not need for later. They keep no picture.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard window == nil else { return needsDisplay = true }
+        // An implicit fade would keep the previous surface alive after the row left the window.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        sheet.removeAllAnimations()
         sheet.contents = nil
+        sheet.sublayers = nil
         skeletons.values.forEach { $0.removeFromSuperlayer() }
         skeletons = [:]
     }
@@ -191,7 +240,16 @@ final class MessageRowView: NSView, NSViewToolTipOwner {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        guard let row, let selection, let ink else { return marker.path = nil }
+        guard let row, let selection, let ink else {
+            marker?.removeFromSuperlayer()
+            marker = nil
+            return
+        }
+        let marker = marker ?? CAShapeLayer()
+        if self.marker == nil {
+            layer?.insertSublayer(marker, above: sheet)
+            self.marker = marker
+        }
         let path = CGMutablePath()
         row.boxes(of: selection).forEach { path.addRoundedRect(in: $0, cornerWidth: min(3, $0.width / 2), cornerHeight: 3) }
         marker.path = path
@@ -213,13 +271,11 @@ final class MessageRowView: NSView, NSViewToolTipOwner {
 
     override func resetCursorRects() {
         guard !isCovered else { return removeAllToolTips() }
-        let targets = row?.targets ?? []
-        for (text, place) in row?.words ?? [] {
-            // Where two cursors are asked for, the first one wins, so links are asked for before.
-            for target in targets where target.box.intersects(CGRect(origin: place, size: text.size)) { addCursorRect(target.box, cursor: .pointingHand) }
+        // AppKit uses the first cursor registered at a point. Links take precedence over words.
+        for target in row?.targets ?? [] { addCursorRect(target.box, cursor: .pointingHand) }
+        for case .text(let text, let place) in row?.pieces ?? [] where text.isWritten {
+            addCursorRect(CGRect(origin: place, size: text.size), cursor: .iBeam)
         }
-        for (text, place) in row?.words ?? [] { addCursorRect(CGRect(origin: place, size: text.size), cursor: .iBeam) }
-        for target in targets { addCursorRect(target.box, cursor: .pointingHand) }
         removeAllToolTips()
         for target in row?.targets ?? [] where target.hint != nil { addToolTip(target.box, owner: self, userData: nil) }
     }
@@ -239,7 +295,12 @@ final class MessageRowView: NSView, NSViewToolTipOwner {
             case .discard: "Delete unsent message"
             case .file(let file): "Open \(file.name)"
             case .play(let file): "Play \(file.name)"
-            case .react(let name): "React with \(name)"
+            case .react(let name):
+                if let reaction = reactions.first(where: { $0.name == name }) {
+                    "React with \(name). \(reaction.participants) reacted."
+                } else {
+                    "React with \(name)"
+                }
             case .chooseReaction: "React"
             case .press(let action): "Press \(action.title)"
             case .choose(let action): "Choose \(action.title)"
@@ -254,6 +315,8 @@ final class MessageRowView: NSView, NSViewToolTipOwner {
 @MainActor
 private struct RowPainter {
     let context: CGContext
+    let artwork: RowArtwork
+    let scale: CGFloat
     let ink: Ink
     let pictures: Pictures
     let emoji: @MainActor (String) -> CGImage?
@@ -291,7 +354,16 @@ private struct RowPainter {
 
     func paint(_ piece: RowLayout.Piece) {
         switch piece {
-        case .text(let text, let place): text.draw(at: place, in: context) { emoji($0) }
+        case .text(let text, let place):
+            if text.isReactionIcon, let id = text.emoji.first {
+                if let image = emoji(id) {
+                    text.draw(at: place, in: context) { _ in image }
+                } else {
+                    paint(.symbol("face.smiling", CGRect(origin: place, size: text.size).insetBy(dx: 2, dy: 2), .secondary))
+                }
+            } else {
+                text.draw(at: place, in: context, emoji: emoji)
+            }
         case .box(let box, let corner, let role, let border):
             let path = Self.rounded(box, corner)
             context.setFillColor(ink[role])
@@ -340,35 +412,26 @@ private struct RowPainter {
         case .progress(let box): ring(in: box)
         case .sending(let box, let number): send(box, number: number)
         case .symbol(let name, let box, let role):
-            let look = NSImage.SymbolConfiguration(pointSize: box.height * 0.85, weight: .medium).applying(.preferringMonochrome())
-            guard let image = NSImage(systemSymbolName: SignButton.outlined(name, isDark: ink.isDark), accessibilityDescription: nil)?.withSymbolConfiguration(look) else { return }
-            let place = CGRect(x: box.midX - image.size.width / 2, y: box.midY - image.size.height / 2, width: image.size.width, height: image.size.height)
-            // Drawn in black and then coloured, so that open shapes stay open.
-            context.saveGState()
-            context.beginTransparencyLayer(in: place, auxiliaryInfo: nil)
-            image.draw(in: place, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-            context.setBlendMode(.sourceIn)
-            context.setFillColor(ink[role])
-            context.fill(place)
-            context.endTransparencyLayer()
-            context.restoreGState()
+            artwork.drawSymbol(SignButton.outlined(name, isDark: ink.isDark), box: box, role: role, ink: ink, scale: scale, in: context)
         }
     }
 
     private func face(_ id: String, name: String, in box: CGRect) {
         // A row begins with a tile, and small ones, such as those of a thread, are round.
-        clipped(to: box.width > 30 ? Self.rounded(box, 10) : CGPath(ellipseIn: box, transform: nil)) {
-            if let picture = pictures.face(id) {
+        var shape: CGPath { box.width > 30 ? Self.rounded(box, 10) : CGPath(ellipseIn: box, transform: nil) }
+        if let picture = pictures.face(id) {
+            return clipped(to: shape) {
                 context.interpolationQuality = .high
-                return context.drawUpright(picture, in: box)
+                context.drawUpright(picture, in: box)
             }
-            let (top, bottom) = FaceColors.of(id)
-            gradient(top.cgColor, bottom.cgColor, from: box.origin, to: CGPoint(x: box.maxX, y: box.maxY))
-            let letters = NSAttributedString(string: FaceColors.initials(of: name), attributes: [
-                .font: Letters.font(size: box.width * 0.37, weight: .bold), NSAttributedString.Key(kCTForegroundColorAttributeName as String): ink[.onFill]
-            ])
-            let text = TextBox(letters, width: 100, lineHeight: box.height, mostLines: 1)
-            text.draw(at: CGPoint(x: box.midX - text.size.width / 2, y: box.minY), in: context) { _ in nil }
+        }
+        let initials = FaceColors.initials(of: name)
+        if let tile = artwork.tile(id: id, initials: initials, box: box, scale: scale, ink: ink) {
+            context.drawUpright(tile, in: box)
+        } else {
+            clipped(to: shape) {
+                RowArtwork.draw(id: id, initials: initials, box: box, ink: ink, in: context)
+            }
         }
     }
 
@@ -378,11 +441,6 @@ private struct RowPainter {
         context.clip()
         draw()
         context.restoreGState()
-    }
-
-    private func gradient(_ start: CGColor, _ end: CGColor, from: CGPoint, to: CGPoint) {
-        guard let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [start, end] as CFArray, locations: nil) else { return }
-        context.drawLinearGradient(gradient, start: from, end: to, options: [])
     }
 
     private static func rounded(_ box: CGRect, _ corner: CGFloat) -> CGPath {

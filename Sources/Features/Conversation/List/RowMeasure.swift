@@ -30,22 +30,20 @@ struct RowMeasure: Sendable, Equatable {
         case .notice: notice(row)
         case .replies: replies(row.replies?.count ?? 0)
         case .message where row.isRoot: root(row)
-        case .message:
-            switch style {
-            case .rows: across(row)
-            case .bubbles(let showsFaces): bubble(row, showsFaces: showsFaces)
-            }
+        case .message: message(row, heightOnly: false).layout(width: width)
         }
     }
 
-    /// Many rows on every core. Called off the main thread for more than a few.
-    func layouts(_ rows: ArraySlice<MessageRow>) -> [RowLayout] {
-        guard rows.count > 8 else { return rows.map(layout) }
-        return [RowLayout](unsafeUninitializedCapacity: rows.count) { room, count in
-            // Each index is written once, by one thread.
-            nonisolated(unsafe) let start = room.baseAddress!
-            DispatchQueue.concurrentPerform(iterations: rows.count) { (start + $0).initialize(to: layout(rows[rows.startIndex + $0])) }
-            count = rows.count
+    /// Offscreen messages need the same line breaks, but no drawing or hit testing.
+    func height(_ row: MessageRow) -> CGFloat {
+        guard row.kind == .message, !row.isRoot else { return layout(row).height }
+        return message(row, heightOnly: true).y
+    }
+
+    private func message(_ row: MessageRow, heightOnly: Bool) -> Sheet {
+        switch style {
+        case .rows: across(row, heightOnly: heightOnly)
+        case .bubbles(let showsFaces): bubble(row, showsFaces: showsFaces, heightOnly: heightOnly)
         }
     }
 
@@ -108,13 +106,15 @@ struct RowMeasure: Sendable, Equatable {
         return RowLayout(width: width, height: text.size.height + 16, pieces: ground + [.text(text, CGPoint(x: x, y: 8))], targets: [])
     }
 
-    private func across(_ row: MessageRow) -> RowLayout {
-        var sheet = Sheet(maker: maker)
+    private func across(_ row: MessageRow, heightOnly: Bool) -> Sheet {
+        var sheet = Sheet(maker: maker, heightOnly: heightOnly)
         let x = Self.textStart, room = min(width - x - 24, Self.widestText)
         if row.startsGroup {
-            let face = CGRect(x: Self.side, y: 10, width: Self.face, height: Self.face)
-            sheet.pieces.append(.face(id: row.authorId, name: row.author, face))
-            sheet.targets.append(.init(box: face, action: .person(row.authorId)))
+            if !heightOnly {
+                let face = CGRect(x: Self.side, y: 10, width: Self.face, height: Self.face)
+                sheet.pieces.append(.face(id: row.authorId, name: row.author, face))
+                sheet.targets.append(.init(box: face, action: .person(row.authorId)))
+            }
             sheet.y = 9
             sheet.nameLine(row, x: x, room: room)
         } else {
@@ -122,11 +122,11 @@ struct RowMeasure: Sendable, Equatable {
         }
         sheet.content(row, x: x, room: room)
         sheet.belongings(row, x: x, room: room)
-        let height = max(sheet.y + 3, row.startsGroup ? 10 + Self.face + 5 : 0)
-        return RowLayout(width: width, height: height, pieces: sheet.pieces, targets: sheet.targets)
+        sheet.y = max(sheet.y + 3, row.startsGroup ? 10 + Self.face + 5 : 0)
+        return sheet
     }
 
-    private func bubble(_ row: MessageRow, showsFaces: Bool) -> RowLayout {
+    private func bubble(_ row: MessageRow, showsFaces: Bool, heightOnly: Bool) -> Sheet {
         let isMine = row.isMine
         let start = showsFaces ? Self.side + Self.smallFace + 9 : Self.side
         // A few emoji need no bubble, and pictures and files fill theirs.
@@ -135,7 +135,7 @@ struct RowMeasure: Sendable, Equatable {
         let isPictures = isMedia && row.files.allSatisfy { $0.kind == .image && $0.width > 0 && $0.height > 0 }
         let inset = isBare ? .zero : isMedia ? CGSize(width: 4, height: 4) : Self.bubbleInset
         let room = min((width - start - Self.side) * 0.78, isMedia ? Self.widestMedia : Self.widestBubble) - 2 * inset.width
-        var inner = Sheet(maker: maker, isInBubble: isMedia)
+        var inner = Sheet(maker: maker, isInBubble: isMedia, heightOnly: heightOnly)
         inner.content(row, x: 0, room: room)
         let time = TextBox(inner.maker.plain(Self.time(row.timeMs) + (row.isEdited ? " · edited" : ""), size: 11, .tertiary), width: 200, lineHeight: 14)
         // One's own say whether they are on the server.
@@ -155,31 +155,36 @@ struct RowMeasure: Sendable, Equatable {
         }
         let size = CGSize(width: inner.widest + 2 * inset.width, height: inner.y + 2 * inset.height)
 
-        var sheet = Sheet(maker: maker)
+        var sheet = Sheet(maker: maker, heightOnly: heightOnly)
         sheet.y = row.startsGroup ? 9 : 2
         if showsFaces, !isMine, row.startsGroup {
-            let name = TextBox(sheet.maker.plain(row.author, size: 11.5, weight: .semibold, .secondary), width: 300, lineHeight: 16, mostLines: 1)
-            sheet.pieces.append(.text(name, CGPoint(x: start + 4, y: sheet.y)))
+            if !heightOnly {
+                let name = TextBox(sheet.maker.plain(row.author, size: 11.5, weight: .semibold, .secondary), width: 300, lineHeight: 16, mostLines: 1)
+                sheet.pieces.append(.text(name, CGPoint(x: start + 4, y: sheet.y)))
+            }
             sheet.y += 18
         }
         let place = CGPoint(x: isMine ? width - Self.side - size.width : start, y: sheet.y)
         let box = CGRect(origin: place, size: size)
-        if !isBare { sheet.pieces.append(.bubble(box, isMine: isMine, tail: row.endsGroup)) }
-        let origin = CGPoint(x: place.x + inset.width, y: place.y + inset.height)
-        sheet.pieces += inner.pieces.map { $0.moved(by: origin) }
-        sheet.targets += inner.targets.map { .init(box: $0.box.offsetBy(dx: origin.x, dy: origin.y), action: $0.action, hint: $0.hint) }
-        let clock = CGPoint(x: box.maxX - inset.width - end - timeWidth, y: box.maxY - (isPictures ? 23 : inset.height + 15))
-        if isPictures || isBare { sheet.pieces.append(.box(CGRect(x: clock.x - 7, y: clock.y - 2, width: timeWidth + 14, height: 18), corner: 9, .solid)) }
-        sheet.pieces.append(.text(time, clock))
-        if isMine { sheet.pieces.append(.symbol(row.state == .sent ? "checkmark" : "clock", CGRect(x: clock.x + timeWidth - 11, y: clock.y + 2, width: 11, height: 10), .tertiary)) }
-        sheet.y = box.maxY
-        if showsFaces, !isMine, row.endsGroup {
-            let face = CGRect(x: Self.side, y: box.maxY - Self.smallFace, width: Self.smallFace, height: Self.smallFace)
-            sheet.pieces.append(.face(id: row.authorId, name: row.author, face))
-            sheet.targets.append(.init(box: face, action: .person(row.authorId)))
+        if !heightOnly {
+            if !isBare { sheet.pieces.append(.bubble(box, isMine: isMine, tail: row.endsGroup)) }
+            let origin = CGPoint(x: place.x + inset.width, y: place.y + inset.height)
+            sheet.pieces += inner.pieces.map { $0.moved(by: origin) }
+            sheet.targets += inner.targets.map { .init(box: $0.box.offsetBy(dx: origin.x, dy: origin.y), action: $0.action, hint: $0.hint) }
+            let clock = CGPoint(x: box.maxX - inset.width - end - timeWidth, y: box.maxY - (isPictures ? 23 : inset.height + 15))
+            if isPictures || isBare { sheet.pieces.append(.box(CGRect(x: clock.x - 7, y: clock.y - 2, width: timeWidth + 14, height: 18), corner: 9, .solid)) }
+            sheet.pieces.append(.text(time, clock))
+            if isMine { sheet.pieces.append(.symbol(row.state == .sent ? "checkmark" : "clock", CGRect(x: clock.x + timeWidth - 11, y: clock.y + 2, width: 11, height: 10), .tertiary)) }
+            if showsFaces, !isMine, row.endsGroup {
+                let face = CGRect(x: Self.side, y: box.maxY - Self.smallFace, width: Self.smallFace, height: Self.smallFace)
+                sheet.pieces.append(.face(id: row.authorId, name: row.author, face))
+                sheet.targets.append(.init(box: face, action: .person(row.authorId)))
+            }
         }
+        sheet.y = box.maxY
         sheet.belongings(row, x: isMine ? width - Self.side : start, room: room, isFromRight: isMine)
-        return RowLayout(width: width, height: sheet.y + 2, pieces: sheet.pieces, targets: sheet.targets)
+        sheet.y += 2
+        return sheet
     }
 
     // MARK: Words

@@ -226,10 +226,12 @@ struct HoverBar: View {
                             Text(EmojiCatalog.shared.toned(choice).glyph).font(.system(size: 15))
                         }
                     }
-                    .frame(width: 30, height: 30).contentShape(Circle())
+                    .frame(width: Size.signButton, height: Size.signButton)
+                    .contentShape(Circle())
+                    .hoverPlate(corner: Size.signButton / 2)
                 }
-                    .buttonStyle(.bare)
-                    .accessibilityLabel("React with \(choice.name)")
+                .buttonStyle(.bare)
+                .accessibilityLabel("React with \(choice.name)")
             }
             SignButton("face.smiling", label: "More reactions") { isChoosing = true }
                 .popover(isPresented: $isChoosing) { EmojiPicker(store: store) { tone, _ in conversation.react(row, with: tone.name); isChoosing = false } }
@@ -240,12 +242,15 @@ struct HoverBar: View {
         .padding(2)
         .floats(corner: 17)
         .offset(x: left - paneWidth + width, y: talk.barTop)
+        .opacity(talk.reactions.isVisible && !talk.isHeld ? 0 : 1)
+        .allowsHitTesting(!talk.reactions.isVisible || talk.isHeld)
+        .moves(Movement.quick, value: talk.reactions.isVisible)
         .onChange(of: isChoosing || isAsking) { talk.isHeld = isChoosing || isAsking }
         .task { await EmojiCatalog.shared.load() }
     }
 
     /// Four emoji and the buttons after them.
-    private var width: CGFloat { (conversation.isThread ? 6 : 7) * 30 + 4 }
+    private var width: CGFloat { (conversation.isThread ? 6 : 7) * Size.signButton + 4 }
     private var paneWidth: CGFloat { talk.list?.scroll.bounds.width ?? 0 }
     private var left: CGFloat { ListTalk.barLeft(beside: talk.barBeside, bar: width, pane: paneWidth) }
 

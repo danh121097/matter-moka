@@ -60,6 +60,7 @@ public struct ConversationPane: View {
             .padding(.bottom, writingHeight)
             if let row = talk.hovered, row.state == .sent { HoverBar(store: store, row: row, conversation: conversation, talk: talk) { open(row) } }
         }
+        .overlay { ReactionPreview(talk: talk, pictures: store.pictures).padding(.bottom, writingHeight) }
         .popover(isPresented: .init { talk.asked != nil } set: { if !$0 { talk.asked = nil } }, attachmentAnchor: .rect(.rect(talk.asked?.place ?? .zero)), arrowEdge: .trailing) {
             if let row = talk.asked?.row { ActionMenu(menu(for: row)) { talk.asked = nil }.environment(\.theme, theme) }
         }
@@ -101,6 +102,7 @@ public struct ConversationPane: View {
         .sheet(item: $edited) { VersionsSheet(store: store, row: $0) }
         .quickLookPreview($opener.shown, in: opener.all)
         .onAppear(perform: listen)
+        .onDisappear(perform: talk.stopListening)
         .task(id: wanted?.id) { await reveal(wanted) }
         .asks($deleting) { row in
             Question("Delete this message?", "It goes away for everyone and cannot be brought back.", symbol: "trash", action: "Delete") { conversation.delete(row) }

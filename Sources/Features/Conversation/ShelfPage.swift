@@ -55,6 +55,7 @@ struct ShelfPage: View {
 
     private func messages(_ list: ConversationStore) -> some View {
         MessageList(conversation: list, style: style, pictures: store.pictures, talk: talk, cover: ListCover(), marks: marks)
+            .overlay { ReactionPreview(talk: talk, pictures: store.pictures) }
             .id(ObjectIdentifier(list))
             .onAppear {
                 talk.act = act

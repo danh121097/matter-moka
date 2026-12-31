@@ -186,10 +186,10 @@ pub struct OwnPrefs {
 }
 
 /// A page that waits for the server.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum Page {
     Directory,
-    Versions,
+    Versions { post_id: String },
     Devices,
     Pins,
     Files,
@@ -235,10 +235,16 @@ struct Shelf {
 }
 
 impl Page {
-    fn of(action: &str) -> Option<Self> {
-        Some(match action {
+    fn of(error: &chat_sync::CommandError) -> Option<Self> {
+        use chat_sync::CommandError::{Offline, Server};
+        let (Offline { action, target } | Server { action, target, .. }) = error else {
+            return None;
+        };
+        Some(match *action {
             "find people" => Self::Directory,
-            "load edit history" => Self::Versions,
+            "load edit history" => Self::Versions {
+                post_id: target.clone(),
+            },
             "load pinned messages" => Self::Pins,
             "load channel files" => Self::Files,
             "browse channels" => Self::Channels,
@@ -1600,7 +1606,7 @@ impl State {
         let zone = TimeZone::system();
         let none = HashMap::new();
         rows(
-            posts,
+            posts.iter(),
             &Context {
                 me: &self.me.id,
                 users: &self.users,
@@ -1927,7 +1933,7 @@ fn failure(error: &chat_sync::CommandError, told: Option<CoreEvent>) -> Option<C
     if action == "submit dialog" {
         return Some(CoreEvent::FormFailed { reason });
     }
-    if let Some(page) = Page::of(action) {
+    if let Some(page) = Page::of(error) {
         return Some(CoreEvent::PageFailed { page, reason });
     }
     Some(match error {
@@ -1966,6 +1972,30 @@ fn told(error: &chat_sync::CommandError) -> Option<CoreEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edit_history_failures_keep_the_post_id() {
+        let store = chat_store::Store::open_in_memory().expect("an in-memory store");
+        let sync = chat_sync::spawn(store).expect("a sync engine");
+        let changes = sync.subscribe();
+        sync.send(Command::LoadListing(Listing::EditHistory {
+            post_id: "first".into(),
+        }));
+        drop(sync);
+        let offline = changes.recv_blocking().expect("an offline answer");
+        let refused = ChangeSet::Failed(chat_sync::CommandError::Server {
+            action: "load edit history",
+            target: "second".into(),
+            error: "No.".into(),
+        });
+        let mut state = State::new(User::default());
+        for (answer, expected) in [(offline, "first"), (refused, "second")] {
+            assert!(matches!(
+                state.apply(vec![answer], 0).events.as_slice(),
+                [CoreEvent::PageFailed { page: Page::Versions { post_id }, .. }] if post_id == expected
+            ));
+        }
+    }
 
     #[test]
     fn a_delete_waiting_in_the_report_batch_cannot_clear_a_new_save() {

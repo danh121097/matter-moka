@@ -9,7 +9,6 @@ struct PersonFooter: View {
     let openSettings: (SettingsPlace) -> Void
     let signOut: () -> Void
     @State private var isOpen = false
-    @State private var isHovered = false
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -27,11 +26,10 @@ struct PersonFooter: View {
             }
             .padding(.horizontal, 10)
             .frame(height: 46)
-            .background(theme.color(.hover).opacity(isHovered || isOpen ? 1 : 0), in: .rounded(13))
             .contentShape(.rect)
+            .hoverPlate(corner: 13, isOpen: isOpen)
         }
         .buttonStyle(.bare)
-        .onHover { isHovered = $0 }
         .padding(6)
         .overlay(alignment: .top) { HeaderLine() }
         .popover(isPresented: $isOpen, arrowEdge: .top) {

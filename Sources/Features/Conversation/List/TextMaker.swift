@@ -58,6 +58,7 @@ struct TextMaker: Sendable {
 
     /// The words of a search on a ground that stands out from everything else in a message.
     private func marked(_ text: NSMutableAttributedString, _ ranges: [NSRange]? = nil) -> NSAttributedString {
+        guard ranges != nil || !marks.isEmpty else { return text }
         for range in ranges ?? WordMarks.ranges(of: marks, in: text.string) { text.addAttributes([TextBox.ground: ink[.found], Self.foreground: ink[.onFound]], range: range) }
         return text
     }

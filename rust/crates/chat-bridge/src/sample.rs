@@ -1,13 +1,14 @@
 //! Made-up messages, to look at the app and to measure it without a server.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use chat_api::models::{
     EmbedKind, FileInfo, NameFormat, Post, PostEmbed, PostMetadata, Reaction, User, display_name_as,
 };
 use jiff::tz::TimeZone;
 
-use crate::rows::{Context, MessageRow, rows};
+use crate::rows::{Context, MessageRow, make_rows};
 use crate::text::Names;
 
 const PEOPLE: [(&str, &str, &str); 6] = [
@@ -48,6 +49,22 @@ fn page() -> PostEmbed {
 /// `count` messages of a busy channel, the newest a moment ago.
 #[uniffi::export]
 pub fn sample_rows(count: u32) -> Vec<MessageRow> {
+    sample(count, None)
+}
+
+#[uniffi::export(with_foreign)]
+pub trait SampleListener: Send + Sync {
+    fn append(&self, rows: Vec<MessageRow>);
+}
+
+/// A long channel uses bounded transfer buffers just like a paged history.
+#[uniffi::export]
+pub fn sample_channel(count: u32, listener: Arc<dyn SampleListener>) {
+    let last = sample(count, Some(&|rows| listener.append(rows)));
+    listener.append(last);
+}
+
+fn sample(count: u32, deliver: Option<&dyn Fn(Vec<MessageRow>)>) -> Vec<MessageRow> {
     let users: HashMap<String, User> = PEOPLE
         .iter()
         .map(|(name, first, last)| {
@@ -63,62 +80,60 @@ pub fn sample_rows(count: u32) -> Vec<MessageRow> {
         .collect();
     let count = i64::from(count);
     let now = jiff::Timestamp::now().as_millisecond();
-    let posts: Vec<Post> = (0..count)
-        .map(|at| {
-            // Scattered, but the same each time.
-            let dice = (at.wrapping_mul(2_654_435_761) >> 7) as usize;
-            let author = PEOPLE[(at as usize / 3 + dice % 2) % PEOPLE.len()].0;
-            let reaction = |user: &str, emoji: &str| Reaction {
-                user_id: user.into(),
-                emoji_name: emoji.into(),
-                create_at: at,
-                ..Default::default()
-            };
-            let file = FileInfo {
-                id: format!("picture-{}", dice % 4),
-                name: "banner.png".into(),
-                mime_type: "image/png".into(),
-                size: 1_200_000,
-                width: 1200,
-                height: 680,
-                ..Default::default()
-            };
-            Post {
-                id: format!("sample-{at}"),
-                user_id: author.into(),
-                create_at: now - (count - at) * 97_000,
-                message: LINES[dice % LINES.len()].into(),
-                reply_count: if dice.is_multiple_of(19) { 4 } else { 0 },
-                participants: users.values().take(2).cloned().collect(),
-                metadata: PostMetadata {
-                    reactions: if dice.is_multiple_of(7) {
-                        vec![
-                            reaction("alex", "fire"),
-                            reaction("lena", "fire"),
-                            reaction("ben", "+1"),
-                        ]
-                    } else {
-                        Vec::new()
-                    },
-                    embeds: if at % 20 == 18 {
-                        vec![page()]
-                    } else {
-                        Vec::new()
-                    },
-                    files: if dice.is_multiple_of(23) {
-                        vec![file]
-                    } else {
-                        Vec::new()
-                    },
-                    ..Default::default()
+    let posts = (0..count).map(|at| {
+        // Scattered, but the same each time.
+        let dice = (at.wrapping_mul(2_654_435_761) >> 7) as usize;
+        let author = PEOPLE[(at as usize / 3 + dice % 2) % PEOPLE.len()].0;
+        let reaction = |user: &str, emoji: &str| Reaction {
+            user_id: user.into(),
+            emoji_name: emoji.into(),
+            create_at: at,
+            ..Default::default()
+        };
+        let file = FileInfo {
+            id: format!("picture-{}", dice % 4),
+            name: "banner.png".into(),
+            mime_type: "image/png".into(),
+            size: 1_200_000,
+            width: 1200,
+            height: 680,
+            ..Default::default()
+        };
+        Post {
+            id: format!("sample-{at}"),
+            user_id: author.into(),
+            create_at: now - (count - at) * 97_000,
+            message: LINES[dice % LINES.len()].into(),
+            reply_count: if dice.is_multiple_of(19) { 4 } else { 0 },
+            participants: users.values().take(2).cloned().collect(),
+            metadata: PostMetadata {
+                reactions: if dice.is_multiple_of(7) {
+                    vec![
+                        reaction("alex", "fire"),
+                        reaction("lena", "fire"),
+                        reaction("ben", "+1"),
+                    ]
+                } else {
+                    Vec::new()
+                },
+                embeds: if at % 20 == 18 {
+                    vec![page()]
+                } else {
+                    Vec::new()
+                },
+                files: if dice.is_multiple_of(23) {
+                    vec![file]
+                } else {
+                    Vec::new()
                 },
                 ..Default::default()
-            }
-        })
-        .collect();
+            },
+            ..Default::default()
+        }
+    });
     let name = |user: &User| display_name_as(user, NameFormat::NicknameFullName);
-    rows(
-        &posts,
+    make_rows(
+        posts,
         &Context {
             me: "alex",
             users: &users,
@@ -137,5 +152,6 @@ pub fn sample_rows(count: u32) -> Vec<MessageRow> {
             zone: &TimeZone::system(),
             is_thread: false,
         },
+        deliver,
     )
 }

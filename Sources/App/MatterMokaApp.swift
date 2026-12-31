@@ -11,6 +11,8 @@ struct MatterMokaApp: App {
 
     @AppStorage(Preferences.showsSidebar) private var showsSidebar = true
 
+    init() { AppModel.prepareSample() }
+
     var body: some Scene {
         Window("Matter Moka", id: "main") {
             MainWindow(model: delegate.model).environment(\.theme, .saved(themeID))
@@ -82,17 +84,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSUserInterfaceValidat
         Task { [model] in
             for await badge in Observations({ model.store?.badge }) { NSApp.dockTile.badgeLabel = badge }
         }
-        Task { await makeSureOfAWindow() }
-        if SpeedCheck.isWanted { Task { await SpeedCheck().run(on: model.store) } }
+        afterDisplay { [weak self] in self?.makeSureOfAWindow() }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(woke), name: NSWorkspace.didWakeNotification, object: nil)
     }
 
-    /// Now and then macOS has started the app without its window. Asking for the app again, as a click
-    /// in the Dock does, brings it.
-    private func makeSureOfAWindow() async {
-        try? await Task.sleep(for: .seconds(1.5))
+    /// Give SwiftUI its first display pass. If it launched without a window,
+    /// ask for one as soon as that pass finishes.
+    private func makeSureOfAWindow() {
         guard !NSApp.isHidden, !NSApp.windows.contains(where: { $0.isVisible || $0.isMiniaturized }) else { return }
-        _ = try? await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: .init())
+        try? Self.requestReopen()
+    }
+
+    /// Opening the bundle URL can redirect the request to a different running copy.
+    static func requestReopen() throws {
+        let event = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEReopenApplication),
+                                           targetDescriptor: .currentProcess(), returnID: AEReturnID(kAutoGenerateReturnID),
+                                           transactionID: AETransactionID(kAnyTransactionID))
+        _ = try event.sendEvent(options: .noReply, timeout: 5)
     }
 
     func applicationDidBecomeActive(_: Notification) { model.setActive(true) }

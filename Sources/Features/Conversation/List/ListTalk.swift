@@ -7,6 +7,7 @@ import SwiftUI
 /// What the list of messages and the pane around it tell each other.
 @MainActor @Observable
 final class ListTalk {
+    let reactions = ReactionHover()
     var isAtEnd = true
     /// Messages have gone under the header.
     var isUnderHeader = false
@@ -29,8 +30,14 @@ final class ListTalk {
     /// A bot's menu that is open.
     var choosing: (row: MessageRow, action: BotAction, place: CGRect)?
 
+    /// The callbacks capture the pane which owns this object, including its whole conversation.
+    func stopListening() {
+        act = { _, _ in }
+        menu = { _ in [] }
+    }
+
     func hover(_ row: MessageRow?, at place: CGRect, pointer: CGFloat) {
-        guard !isHeld else { return }
+        guard !isHeld, row != nil || hovered != nil else { return }
         let isSame = row?.key == hovered?.key
         let top = Self.barTop(from: isSame ? barTop : nil, over: place, pointer: pointer)
         if row != hovered { hovered = row }

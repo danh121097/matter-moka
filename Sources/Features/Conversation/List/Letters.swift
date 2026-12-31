@@ -28,15 +28,6 @@ enum Letters {
         }
     }
 
-    /// `text`, with a font wherever it had none.
-    static func complete(_ text: NSAttributedString) -> NSAttributedString {
-        var isComplete = true
-        text.enumerateAttribute(.font, in: NSRange(location: 0, length: text.length)) { font, _, stop in
-            if font == nil { (isComplete, stop.pointee) = (false, true) }
-        }
-        return isComplete ? text : NSAttributedString(string: text.string, attributes: [.font: font(size: TextMaker.size)])
-    }
-
     /// Swift trusts the promise that there is a font; its address tells whether that is so.
     private static func real(_ font: NSFont) -> NSFont? { unsafeBitCast(font, to: Int.self) == 0 ? nil : font }
 }

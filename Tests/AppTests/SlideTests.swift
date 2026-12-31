@@ -62,6 +62,8 @@ struct SlideTests {
         }
         #expect(try abs(left(#require(thread).host) - end) < 0.5)
         #expect(abs(list.bounds.width - (1280 - 2 * Size.paneGap - Size.sidebar - Size.thread - 2 * Size.paneGap)) < 1)
+        // The parent supplies the whole frame. The thread should not ask for its own size.
+        #expect(thread?.host.sizingOptions.isEmpty == true)
         let released = { [weak closed = store.thread] in closed == nil }
         store.closeThread()
         try await wait(700)

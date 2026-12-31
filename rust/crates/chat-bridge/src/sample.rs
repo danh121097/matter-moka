@@ -60,6 +60,32 @@ pub trait SampleListener: Send + Sync {
 /// A long channel uses bounded transfer buffers just like a paged history.
 #[uniffi::export]
 pub fn sample_channel(count: u32, listener: Arc<dyn SampleListener>) {
+    if count > 512 {
+        // The caller forwards each batch to Swift while the producer renders
+        // the next. With no queue the two can never get further apart.
+        let sent = std::thread::scope(|scope| {
+            let (send, receive) = std::sync::mpsc::sync_channel(0);
+            let produce = move || {
+                let deliver = |rows| {
+                    let _ = send.send(rows);
+                };
+                deliver(sample(count, Some(&deliver)));
+            };
+            if std::thread::Builder::new()
+                .spawn_scoped(scope, produce)
+                .is_err()
+            {
+                return false;
+            }
+            for rows in receive {
+                listener.append(rows);
+            }
+            true
+        });
+        if sent {
+            return;
+        }
+    }
     let last = sample(count, Some(&|rows| listener.append(rows)));
     listener.append(last);
 }

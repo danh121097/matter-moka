@@ -4,7 +4,10 @@ import PackageDescription
 /// The Rust core, built by `scripts/build-core.sh`.
 let core: [LinkerSetting] = [
     .unsafeFlags(["-L\(Context.packageDirectory)/Generated"]),
-    .linkedLibrary("chat_bridge"),
+    // The bridge is statically linked. Keep its internal Rust symbols out of
+    // the app's dynamic exports while retaining the normal debug link.
+    .linkedLibrary("chat_bridge", .when(configuration: .debug)),
+    .unsafeFlags(["-Xlinker", "-hidden-lchat_bridge"], .when(configuration: .release)),
     .linkedFramework("AppKit"),
     .linkedFramework("Security"),
     .linkedFramework("SystemConfiguration")

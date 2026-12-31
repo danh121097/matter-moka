@@ -43,8 +43,15 @@ class Release(ReleaseFixture):
         self.invoke(ok=False)
         self.assertFalse((self.home / "built").exists())
 
+    def test_release_without_diskutil_image_support(self):
+        self.draft()
+        self.invoke(LEGACY_DMG="yes")
+        self.assertTrue((self.home / "detached").exists())
+        self.assertTrue((self.home / "published").exists())
+
     def test_signing_failures_and_account_switch_prevent_tag(self):
-        for env in (dict(INTERRUPT="yes"), dict(APP_VERSION="0.9.0"), dict(FAIL_SIGN="yes"),
+        for env in (dict(INTERRUPT="yes"), dict(INTERRUPT="yes", LEGACY_DMG="yes"),
+                    dict(APP_VERSION="0.9.0"), dict(FAIL_SIGN="yes"),
                     dict(BAD_APP_SIGNATURE="yes"), dict(BAD_IMAGE_SIGNATURE="yes"),
                     dict(SWITCH="yes")):
             with self.subTest(env=env):
@@ -173,7 +180,10 @@ class Release(ReleaseFixture):
         remote = self.git("commit-tree", tree, "-p", local, "-m", "fix: recent work")
         self.git("push", "-q", "origin", f"{remote}:refs/heads/main")
         self.draft()
+        (self.home / "busy").touch()
         self.invoke(MUTATE_PUBLIC="yes")
+        self.assertEqual((self.home / "image-actions").read_text().splitlines(),
+                         ["verify", "busy", "detach", "sign", "verify"])
         release = self.git("rev-parse", "HEAD")
         self.assertEqual(self.git("show", "-s", "--format=%P", release), remote)
         self.assertEqual(self.git("ls-remote", "--heads", "origin"), f"{release}\trefs/heads/main")

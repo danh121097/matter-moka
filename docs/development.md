@@ -31,7 +31,7 @@ The core also has integration tests against a real Mattermost: set `CHAT_TEST_SE
 
 ## Performance
 
-`measure.sh` opens a release build with made-up messages. The app rejects `--measure` without a sample channel before reading the saved session. Keep the window visible and the screen awake. `MESSAGES=200` measures a typical channel. The default of 10,000 is the heavy case. The window moves to the fastest available display for this measurement. Memory is the physical footprint in MiB, sampled again three seconds after scrolling stops. `peak bytes` gives the high-water mark through reopening, in bytes.
+`measure.sh` opens a release build with made-up messages. The app rejects `--measure` without a sample channel before reading the saved session. Keep the window visible and the screen awake. The sample ignores pointer movement during measurement so that hovering over a message does not count as idle work. `MESSAGES=200` measures a typical channel. The default of 10,000 is the heavy case. The window moves to the fastest available display for this measurement. Memory is the physical footprint in MiB, sampled again three seconds after scrolling stops. `peak bytes` gives the high-water mark through reopening, in bytes.
 
 `open` runs from process start through the first display pass with messages in the visible window. `open again` sends the Dock's reopen event to the measured process and waits for the same result. Another running copy of the app can receive a request sent by bundle URL.
 

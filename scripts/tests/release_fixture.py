@@ -123,7 +123,7 @@ case "$1 $2" in
     if [[ $3 == --json ]]; then echo "${LATEST:-v1.0.1}"
     else echo '{"databaseId":123,"isDraft":true}'; fi;;
   'release create')
-    [[ " $* " == *" --draft "* && " $* " == *" --verify-tag "* ]]
+    [[ " $* " == *" --draft "* && " $* " == *" --verify-tag "* ]] || exit 1
     echo upload >> "$HOME/actions"
     saved="$HOME/source/dist/${4##*/}"
     if [[ -f $saved && ${MUTATE_PUBLIC:-} ]]; then printf changed > "$saved"; fi
@@ -133,7 +133,7 @@ case "$1 $2" in
   'api repos/danh121097/matter-moka/releases/123')
     if [[ $# == 2 ]]; then cat "$HOME/draft"
     else
-      [[ $4 == PATCH && $6 == draft=false && $8 == make_latest=true ]]
+      [[ $4 == PATCH && $6 == draft=false && $8 == make_latest=true ]] || exit 1
       echo publish >> "$HOME/actions"
       echo "$*" > "$HOME/published"
       echo '{"id":123,"draft":false,"tag_name":"v'${APP_VERSION:-1.0.2}'","html_url":"done"}'
@@ -160,7 +160,7 @@ v=$(cut -d '"' -f2 Cargo.toml | tail -1)
 printf '{"packages":[{"name":"chat","version":"%s"}]}' "$v" """)
         scripts = repo / "scripts"
         scripts.mkdir()
-        for path in [*SCRIPTS.glob("release*.py"), SCRIPTS / "sign-release.sh"]:
+        for path in [*SCRIPTS.glob("release*.py"), SCRIPTS / "build_dmg.sh", SCRIPTS / "sign-release.sh"]:
             shutil.copy2(path, scripts)
         tool(scripts / "licences.py", 'test -z "${CHAT_TEST_SERVER:-}"')
         tool(scripts / "check.sh", """
@@ -171,10 +171,11 @@ if [[ ${HIDDEN_SOURCE:-} ]]; then
   echo 'print("unreviewed")' > Sources/Extra.swift
   touch "$HOME/untracked"
 fi""")
-        tool(scripts / "build_dmg.sh", r"""
+        tool(scripts / "make-bundle.sh", r"""
 echo build >> "$HOME/actions"
 v=$(cat VERSION)
 test "$v" = "${APP_VERSION_EXPECTED:-1.0.2}"
+[[ $2 == release && $3 == "$v" && $4 == "$v" ]] || exit 1
 grep -Fxq "version = \"$v\"" rust/Cargo.toml
 grep -A1 'name = "chat"' rust/Cargo.lock | grep -Fxq "version = \"$v\""
 grep -A1 'name = "other"' rust/Cargo.lock | grep -Fxq 'version = "1.0.1"'
@@ -183,21 +184,58 @@ git diff --name-only HEAD > "$HOME/changed-at-build"
 if [[ -n ${ADVANCE:-} ]]; then
   git -C "$HOME/origin" update-ref refs/heads/main "$ADVANCE"
 fi
-mkdir dist
-printf image > "dist/MatterMoka-$v.dmg" """)
+mkdir "$1" """)
         tool(home / "security", """echo '1) 0123456789012345678901234567890123456789 "Matter Moka Signing"'""")
+        tool(home / "diskutil", """
+test -z "${LEGACY_DMG:-}"
+case "$*" in
+  'image create from --help') echo '--volumeName --format';;
+  'image attach --help') echo '--readOnly --mountOptions --mountPoint';;
+  'image create from '*)
+    [[ $4 == --volumeName && $5 == 'Matter Moka' && $6 == --format && $7 == UDZO ]] || exit 1
+    exec "$HOME/image" create "$8" "$9";;
+  'image attach '*)
+    [[ $3 == --readOnly && $4 == --mountOptions && $5 == nobrowse && $6 == --mountPoint ]] || exit 1
+    exec "$HOME/image" attach "$7" "$8";;
+  'eject '*) exec "$HOME/image" detach "$2";;
+  *) exit 2;;
+esac""")
         tool(home / "hdiutil", """
+[[ $1 == verify || -n ${LEGACY_DMG:-} ]] || { echo "deprecated hdiutil $1" >&2; exit 1; }
 case "$1" in
+  create)
+    [[ $2 == -volname && $3 == 'Matter Moka' && $4 == -srcfolder && $6 == -ov && $7 == -format && $8 == UDZO ]] || exit 1
+    exec "$HOME/image" create "$5" "$9";;
   attach)
-    mount=$6
+    [[ $2 == -readonly && $3 == -nobrowse && $4 == -noautoopen && $5 == -mountpoint ]] || exit 1
+    exec "$HOME/image" attach "$6" "$7";;
+  detach) exec "$HOME/image" detach "$2";;
+  verify)
+    test -f "$2"
+    echo verify >> "$HOME/image-actions";;
+  *) exit 2;;
+esac""")
+        tool(home / "image", """
+case "$1" in
+  create)
+    [[ -d "$2/Matter Moka.app" && $(readlink "$2/Applications") == /Applications ]] || exit 1
+    printf image > "$3";;
+  attach)
+    test -f "$3"
+    mount=$2
     mkdir -p "$mount/Matter Moka.app/Contents"
     touch "$mount/Matter Moka.app/Contents/Info.plist"
     if [[ -n ${INTERRUPT:-} ]]; then kill -TERM "$PPID"; fi;;
   detach)
+    if [[ -f $HOME/busy ]]; then
+      rm "$HOME/busy"
+      echo busy >> "$HOME/image-actions"
+      exit 1
+    fi
     rm "$2/Matter Moka.app/Contents/Info.plist"
     rmdir "$2/Matter Moka.app/Contents" "$2/Matter Moka.app"
+    echo detach >> "$HOME/image-actions"
     touch "$HOME/detached";;
-  verify) test -f "$2";;
 esac""")
         tool(home / "plutil", """
 if [[ $2 == CFBundleIdentifier ]]; then echo com.harrynguyen.matter-moka
@@ -205,9 +243,10 @@ else echo "${APP_VERSION:-1.0.2}"; fi""")
         tool(home / "codesign", """
 if [[ $1 == --sign ]]; then
   test -z "${FAIL_SIGN:-}"
+  echo sign >> "$HOME/image-actions"
   if [[ -n ${SWITCH:-} ]]; then touch "$HOME/switched"; fi
 else
-  [[ $1 == --verify && $3 == -R && $4 == *"certificate leaf"* ]]
+  [[ $1 == --verify && $2 == --strict && $3 == -R && $4 == *"certificate leaf"* ]] || exit 1
   if [[ $5 == *.app ]]; then test -z "${BAD_APP_SIGNATURE:-}"
   else test -z "${BAD_IMAGE_SIGNATURE:-}"; fi
 fi""")

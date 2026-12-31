@@ -86,6 +86,8 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         table.dataSource = self
         table.delegate = self
         table.setAccessibilityLabel("Messages")
+        // AppKit follows the visible rect through scrolling and resizing.
+        table.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: table))
         table.pointerMoved = { [weak self] in self?.hover(at: $0) }
         scroll.documentView = table
         scroll.drawsBackground = false
@@ -162,12 +164,16 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             if let initial {
                 layout(initial, keeping: (initial.count - 48)..<initial.count) { list, result in
                     list.initial = nil
+                    // Changing the insets with rows installed lays out the top
+                    // of the channel and asks for older posts before we jump.
+                    let first = list.rows.isEmpty
+                    if first { list.setInsets(free: 0) }
                     list.rows = initial
                     list.previous = nil
                     list.install(result)
-                    list.fit()
+                    list.fit(layout: !first)
                     if let new = result.firstUnread {
-                        list.show(.row(key: initial[new].key, offset: -list.scroll.contentView.bounds.height / 3))
+                        list.move(to: list.table.rect(ofRow: new).minY - list.scroll.contentView.bounds.height / 3)
                     } else {
                         list.show(.end)
                     }
@@ -412,10 +418,13 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     }
 
     /// A short conversation stands at the bottom, above where one writes.
-    private func fit() {
+    private func fit(layout: Bool = true) {
         table.sizeToFit()
-        table.layoutSubtreeIfNeeded()
-        let free = scroll.contentView.bounds.height - table.frame.height - cover.top - cover.bottom - 10
+        if layout { table.layoutSubtreeIfNeeded() }
+        setInsets(free: scroll.contentView.bounds.height - table.frame.height - cover.top - cover.bottom - 10)
+    }
+
+    private func setInsets(free: CGFloat) {
         let insets = NSEdgeInsets(top: cover.top + max(8, free), left: 0, bottom: cover.bottom + 10, right: 0)
         if scroll.contentInsets.top != insets.top || scroll.contentInsets.bottom != insets.bottom { scroll.contentInsets = insets }
     }
@@ -535,12 +544,6 @@ final class HoverTable: NSTableView {
     /// AppKit draws several screens ahead, each some megabytes. Rows are quick to draw, so less will do.
     override func prepareContent(in rect: NSRect) {
         super.prepareContent(in: rect.intersection(visibleRect.insetBy(dx: 0, dy: -180)))
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.filter { $0.owner === self }.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
 
     override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }

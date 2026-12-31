@@ -27,6 +27,18 @@ struct ChatCoreTests {
         #expect(list[added].author == "edited")
     }
 
+    @Test(arguments: [512, 513, 1024])
+    func sampleBatchesArriveInOrderWithoutGaps(count: Int) throws {
+        let channel = try #require(ChatStore.sample(messages: count).channel)
+        let messages = channel.rows.filter { $0.kind == .message }
+        #expect(messages.map(\.id) == (0..<count).map { "sample-\($0)" })
+        let expected = sampleRows(count: UInt32(count)).filter { $0.kind == .message }
+        #expect(messages.map(\.blocks) == expected.map(\.blocks))
+        #expect(messages.allSatisfy { $0.state == .sent })
+        #expect(channel.rows.filter { $0.kind == .new }.count == 1)
+        #expect(channel.isReady && channel.isAtStart)
+    }
+
     @Test func stepsFromAnEarlierVisitDoNothing() {
         let conversation = ConversationStore(id: "c", channelID: "c", workspace: nil, edits: KeptEdits())
         // The place was closed and opened again; this was still on its way.

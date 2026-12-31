@@ -99,6 +99,10 @@ public struct Sliding<Content: View>: NSViewRepresentable {
     }
 
     public func updateNSView(_ view: SlidingView, context: Context) {
+        // A pane fills the frame we give it. Only a content-sized control needs
+        // the hosting view to measure its minimum, ideal and maximum sizes.
+        let sizing: NSHostingSizingOptions = isFilling ? [] : .standardBounds
+        if view.host.sizingOptions != sizing { view.host.sizingOptions = sizing }
         view.host.rootView = rooted(context.environment)
         view.move(x: x, offset: offset)
     }

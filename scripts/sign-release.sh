@@ -19,7 +19,7 @@ detach_image() {
   trap - EXIT
   trap '[[ "$status" -ne 0 ]] || status=1' HUP INT TERM
   for attempt in 1 2 3; do
-    if hdiutil detach "$MOUNT" >/dev/null 2>&1; then
+    if "${DETACH[@]}" "$MOUNT" >/dev/null; then
       trap - HUP INT TERM
       if [[ -d "$MOUNT" ]] && ! rmdir "$MOUNT"; then
         [[ "$status" -ne 0 ]] || status=1
@@ -34,13 +34,21 @@ detach_image() {
 }
 
 check_app() {
+  local -a attach
+  if diskutil image attach --help 2>/dev/null | grep -F -- '--mountPoint' >/dev/null; then
+    attach=(diskutil image attach --readOnly --mountOptions nobrowse --mountPoint)
+    DETACH=(diskutil eject)
+  else
+    attach=(hdiutil attach -readonly -nobrowse -noautoopen -mountpoint)
+    DETACH=(hdiutil detach)
+  fi
   MOUNT="$(mktemp -d "${TMPDIR:-/tmp}/matter-moka-check.XXXXXX")"
   # The mount may exist before attach returns, even on error or interruption.
   trap 'detach_image "$?"' EXIT
   trap 'exit 129' HUP
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$MOUNT" "$DMG" >/dev/null
+  "${attach[@]}" "$MOUNT" "$DMG" >/dev/null
 
   APP="$MOUNT/Matter Moka.app"
   INFO="$APP/Contents/Info.plist"

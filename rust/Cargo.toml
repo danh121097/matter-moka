@@ -62,5 +62,12 @@ unwrap_used = "warn"
 print_stdout = "deny"
 
 [profile.release]
-lto = "thin"
+# Keep the linked core small on disk. The bridge builds the rows on a
+# channel's first display and benefits from full speed optimizations.
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
 strip = "debuginfo"
+
+[profile.release.package.chat-bridge]
+opt-level = 3

@@ -161,6 +161,9 @@ pub(crate) fn make_rows<P: Borrow<Post>>(
     // Leave room for day separators even in a long history. A ninth
     // separator used to double the allocation for the whole window.
     let mut out: Vec<MessageRow> = Vec::with_capacity(count + 8 + count / 64);
+    // Only the current batch shares name resolution. An index lets a unique
+    // post keep its parsed text in just one place.
+    let mut parsed = HashMap::new();
     let mut day = None;
     let mut is_new_marked = false;
     let mut before: Option<P> = None;
@@ -210,7 +213,7 @@ pub(crate) fn make_rows<P: Borrow<Post>>(
                 ..Default::default()
             });
         }
-        let mut row = message(post, context);
+        let mut row = message(post, context, &out, &mut parsed);
         row.starts_group = row.kind == RowKind::Notice
             || !before
                 .as_ref()
@@ -221,6 +224,7 @@ pub(crate) fn make_rows<P: Borrow<Post>>(
         if out.len() >= BATCH
             && let Some(deliver) = deliver
         {
+            parsed.clear();
             deliver(std::mem::replace(&mut out, Vec::with_capacity(BATCH + 2)));
         }
         let may_join = row.kind == RowKind::Message && !is_root;
@@ -272,7 +276,12 @@ fn priority(post: &Post) -> &str {
         .map_or("", |priority| &priority.priority)
 }
 
-fn message(post: &Post, context: &Context<'_>) -> MessageRow {
+fn message(
+    post: &Post,
+    context: &Context<'_>,
+    batch: &[MessageRow],
+    parsed: &mut HashMap<String, usize>,
+) -> MessageRow {
     let user = context.users.get(&post.user_id);
     let author = webhook_name(post)
         .map(str::to_owned)
@@ -307,7 +316,19 @@ fn message(post: &Post, context: &Context<'_>) -> MessageRow {
             ..base
         };
     }
-    let (blocks, is_cut) = blocks(&post.message, &context.names, (context.opened)(&post.id));
+    let opened = (context.opened)(&post.id);
+    // Repeated short messages are common. Longer or expanded text is always
+    // parsed directly, and the keys have a fixed budget even in a long history.
+    let (blocks, is_cut) = if opened || post.message.len() > 256 {
+        blocks(&post.message, &context.names, opened)
+    } else if let Some(&index) = parsed.get(&post.message) {
+        (batch[index].blocks.clone(), batch[index].is_cut)
+    } else {
+        if parsed.len() < 32 {
+            parsed.insert(post.message.clone(), batch.len());
+        }
+        blocks(&post.message, &context.names, false)
+    };
     let is_pending = !post.pending_post_id.is_empty() && post.pending_post_id == post.id;
     MessageRow {
         is_mine: post.user_id == context.me && !from_webhook(post),
@@ -323,7 +344,7 @@ fn message(post: &Post, context: &Context<'_>) -> MessageRow {
             None => post.metadata.files.iter().map(FileRow::of).collect(),
         },
         link: link_card(post),
-        cards: crate::places::cards(post, &context.names, (context.opened)(&post.id)),
+        cards: crate::places::cards(post, &context.names, opened),
         replies: (!context.is_thread && post.root_id.is_empty() && post.reply_count > 0).then(
             || Replies {
                 count: u32::try_from(post.reply_count).unwrap_or(u32::MAX),
@@ -457,7 +478,7 @@ mod tests {
         sent: &HashMap<String, String>,
         failed: &HashMap<String, String>,
     ) -> Vec<MessageRow> {
-        made_in(false, posts, read_until, sent, failed)
+        made_in(false, posts, read_until, sent, failed, &|_| None)
     }
 
     fn made_in(
@@ -466,6 +487,7 @@ mod tests {
         read_until: Option<i64>,
         sent: &HashMap<String, String>,
         failed: &HashMap<String, String>,
+        person: &dyn Fn(&str) -> Option<String>,
     ) -> Vec<MessageRow> {
         rows(
             posts.iter(),
@@ -475,7 +497,7 @@ mod tests {
                 name: &|user| user.username.clone(),
                 names: Names {
                     me: "me",
-                    person: &|_| None,
+                    person,
                     channel: &|_| None,
                     emoji: &|_| None,
                 },
@@ -494,6 +516,29 @@ mod tests {
         rows.iter()
             .map(|row| (row.kind, row.starts_group, row.ends_group))
             .collect()
+    }
+
+    #[test]
+    fn repeated_text_resolves_a_mention_once_per_render() {
+        let mut first = post("one", "a", NOON);
+        first.message = "@lena".into();
+        let mut second = post("two", "me", NOON + DAY);
+        second.message = first.message.clone();
+        let posts = [first, post("other", "b", NOON + 60_000), second];
+        let none = HashMap::new();
+        for name in ["Lena", "Linh"] {
+            let calls = std::cell::Cell::new(0);
+            let rows = made_in(false, &posts, None, &none, &none, &|_| {
+                calls.set(calls.get() + 1);
+                Some(name.into())
+            });
+            let last = &rows[4];
+            assert_eq!(last.blocks, rows[1].blocks);
+            assert_eq!(last.blocks[0].spans[0].text, format!("@{name}"));
+            assert!(last.is_mine && !rows[1].is_mine);
+            assert_eq!(last.id, "two");
+            assert_eq!(calls.get(), 1);
+        }
     }
 
     #[test]
@@ -530,7 +575,7 @@ mod tests {
             reply("3", NOON + DAY),
         ];
         let none = HashMap::new();
-        let rows = made_in(true, &posts, None, &none, &none);
+        let rows = made_in(true, &posts, None, &none, &none, &|_| None);
         let keys: Vec<_> = rows.iter().map(|row| row.key.as_str()).collect();
         assert_eq!(keys, ["1", "replies", "2", "day-2025-12-31", "3"]);
         assert!(

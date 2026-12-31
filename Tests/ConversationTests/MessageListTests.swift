@@ -21,6 +21,31 @@ struct MessageListTests {
         ListChanges(removed: [], inserted: inserted.map { PlacedRow(index: UInt32($0.0), row: $0.1) }, updated: [], count: UInt32(count), startsOver: false)
     }
 
+    @Test func openingAtUnreadMessagesDoesNotAskForOlderPagesAtTheTop() throws {
+        var all = Array(rows.suffix(200))
+        let unread = all.remove(at: try #require(all.firstIndex { $0.kind == .new }))
+        // Far enough from both ends that the scroll position isn't clamped.
+        let marker = all.count / 2
+        all.insert(unread, at: marker)
+        let list = MessageListController(measure: measure, pictures: store.pictures)
+        let window = NSWindow(contentRect: CGRect(x: -3000, y: 0, width: measure.width, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = list.scroll
+        window.orderBack(nil)
+        defer { list.stop(); window.close() }
+        list.cover = ListCover(top: 58, bottom: 140)
+        var asked = false
+        list.nearsStart = { asked = true }
+        list.start(with: all)
+        #expect(!asked)
+        #expect(list.scroll.contentInsets.top >= list.cover.top)
+        #expect(list.scroll.contentInsets.bottom >= list.cover.bottom)
+        let y = list.table.rect(ofRow: marker).minY - list.table.visibleRect.minY
+        #expect(abs(y - list.scroll.contentView.bounds.height / 3) < 1)
+        list.show(.row(key: all[0].key, offset: 0))
+        #expect(asked)
+    }
+
     @Test func olderMessagesDoNotMoveWhatIsRead() {
         let all = Array(rows.filter { $0.kind == .message }.suffix(200))
         let list = list(Array(all.suffix(150)))
@@ -281,6 +306,11 @@ struct MessageListTests {
         other.key = "other"
         list.start(with: [row, other])
         list.table.layoutSubtreeIfNeeded()
+        // A layout pass should keep the tracking area under a resting pointer.
+        list.table.updateTrackingAreas()
+        let area = try #require(list.table.trackingAreas.first { $0.owner === list.table && $0.options.contains(.mouseMoved) })
+        list.table.updateTrackingAreas()
+        #expect(list.table.trackingAreas.contains { $0 === area })
         let layout = size.layout(row)
         let view = try #require(list.table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? MessageRowView)
         func hover(_ action: RowLayout.Action) throws -> CGRect {

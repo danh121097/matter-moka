@@ -18,23 +18,32 @@ final class SpeedCheck {
     func run(on store: ChatStore) async {
         let start = Self.processStart
         setvbuf(stdout, nil, _IOLBF, 0)
-        guard await firstDisplay() else { fail("open", "no visible messages") }
-        print(String(format: "open              %5.0f ms", Date.now.timeIntervalSince(start) * 1000))
-        // The pointer of whoever sits at the Mac would count as use.
-        NSApp.windows.forEach { $0.ignoresMouseEvents = true }
-        try? await Task.sleep(for: .seconds(4))
-        report("open, idle", cpu: await idle())
-        await measureThreads(of: store)
-        await measureScrolling()
-        try? await Task.sleep(for: .seconds(3))
-        report("after scrolling", cpu: nil)
-        guard let window = Self.list?.window else { fail("window closed", "window already closed") }
-        window.close()
-        try? await Task.sleep(for: .seconds(3))
-        report("window closed", cpu: await idle())
-        await measureReopening()
-        print("peak bytes       ", Self.use.ledger_phys_footprint_peak)
+        await Self.withoutHover {
+            guard await firstDisplay() else { fail("open", "no visible messages") }
+            print(String(format: "open              %5.0f ms", Date.now.timeIntervalSince(start) * 1000))
+            NSApp.windows.forEach { $0.ignoresMouseEvents = true }
+            try? await Task.sleep(for: .seconds(4))
+            report("open, idle", cpu: await idle())
+            await measureThreads(of: store)
+            await measureScrolling()
+            try? await Task.sleep(for: .seconds(3))
+            report("after scrolling", cpu: nil)
+            guard let window = Self.list?.window else { fail("window closed", "window already closed") }
+            window.close()
+            try? await Task.sleep(for: .seconds(3))
+            report("window closed", cpu: await idle())
+            await measureReopening()
+            print("peak bytes       ", Self.use.ledger_phys_footprint_peak)
+        }
         exit(0)
+    }
+
+    /// Tracking areas can still receive pointer movement in a click-through window.
+    /// Keep the person using the Mac out of the sample's measurements.
+    static func withoutHover(_ measure: () async -> Void) async {
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .mouseEntered, .mouseExited]) { _ in nil }
+        defer { monitor.map(NSEvent.removeMonitor) }
+        await measure()
     }
 
     /// A transaction completion can wait for a placeholder's entire animation.

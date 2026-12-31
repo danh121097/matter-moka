@@ -10,7 +10,7 @@ macOS asks for the login password. Then export **Matter Moka Signing** from Keyc
 
 ## A version
 
-Contributors open [ordinary pull requests](../CONTRIBUTING.md#a-pull-request). Only the owner, `danh121097`, publishes from the signing Mac. Merging a PR never starts a release. The signing key stays in the login Keychain.
+Contributors open [ordinary pull requests](../CONTRIBUTING.md#a-pull-request). Only the owner, `danh121097`, runs a release from the signing Mac. The signing key stays in the login Keychain. A merge alone never starts a release.
 
 Use a clean `main` checkout of the official repository, Python 3.9 or later and GitHub CLI authenticated as the owner. Have the [build tools](development.md#prerequisites) and locked dependencies available first. Cargo runs offline.
 
@@ -20,13 +20,20 @@ Choose a new stable version and run the command once. After 1.0.1, use 1.0.2 for
 ./scripts/release.py 1.0.2
 ```
 
-The command takes a snapshot of GitHub’s `main` in a temporary clone. A clean local branch may be behind, but unpublished local commits stop the release. The tag identifies the snapshot even if another PR lands during the build.
+Running this command authorizes the following steps, including the squash merge and publication.
 
-The version argument sets the app and Rust versions in the temporary clone. The tracked `VERSION` and Cargo files keep their development defaults, including in source archives. For published versions and notes, see [GitHub Releases](https://github.com/danh121097/matter-moka/releases). The command creates no release branch, commit or PR.
+1. Fetch the latest `main` into a temporary clone. A clean local branch may be behind. Unpublished local commits stop the release.
+2. Update `VERSION`, `CHANGELOG.md`, `rust/Cargo.toml` and the workspace packages in `rust/Cargo.lock`. The changelog and the GitHub release use the same commit titles since the last published tag. Run the full checks, build the DMG, verify the app version and **Matter Moka Signing** certificate, then sign the image.
+3. Push the release branch, open a PR into `main` and wait for **Names and licences** and GitHub merge requirements. Squash merge the tested revision without bypassing branch protection. This adds one commit to `main`. A changed base or PR head stops publication.
+4. Verify the merge has the expected parent and exactly the files used for the build. Tag that squash commit, save the image in `dist/` and upload a separate copy to a draft. Publish only after verifying the uploaded SHA-256. Fast-forward the local checkout if it is still clean and untouched.
 
-It runs the checks, builds the DMG, verifies the app version and **Matter Moka Signing** certificate, signs the image and saves it in `dist/`. It pushes only the version tag and uploads the DMG to a draft with commit titles since the last release. The release goes public only after the uploaded SHA-256 matches the local file. Run [performance measurements](development.md#performance) separately when needed.
+If checks fail, inspect the PR before trying again. Run [performance measurements](development.md#performance) separately when needed. See [GitHub Releases](https://github.com/danh121097/matter-moka/releases) for published downloads.
 
-If publication stops, inspect the tag, local image and any draft before retrying. Keep a verified image safe. The command will not overwrite it or move an existing tag. If a draft already exists, check its asset and digest against the local image before finishing it on GitHub.
+## If publication stops
+
+Before merging, the command saves the signed image, checksum and PR details in `plans/release-v<version>/` on this Mac. After a network interruption, check the PR and any draft, then rerun the same command in this checkout. It verifies the saved image and PR again and can continue an accepted merge or upload without duplicating it. A successful publication clears this local recovery folder.
+
+Leave an unexpected branch, tag or draft in place for inspection. If a different image already exists in `dist/`, move it somewhere safe before retrying. A changed or closed PR needs review before starting over. A local update failure after publication leaves the GitHub release intact.
 
 ## On another Mac
 

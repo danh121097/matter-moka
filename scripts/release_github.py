@@ -36,8 +36,9 @@ def check_remote():
 
 
 def check_owner(env=None):
-    login = run("gh", "api", "user", "--jq", ".login", capture=True, env=env)
-    require(login == OWNER, "Only the repository owner can release.")
+    identity = run("gh", "api", "user", "--jq", '[.login, (.id|tostring)] | join(" ")',
+                   capture=True, env=env)
+    require(identity == f"{OWNER} 43672278", "Only the repository owner can release.")
 
 
 def owner_env():
@@ -74,10 +75,10 @@ def publish_draft(release_id, tag, filename, digest):
     return result["html_url"]
 
 
-def push_tag(tag):
+def push(*args):
     check_remote()
     env = owner_env()
     # Ignore global URL rewrites and independent credential helpers on writes.
     env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
     run("git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
-        "push", "--no-follow-tags", "origin", f"refs/tags/{tag}:refs/tags/{tag}", env=env)
+        "push", "--no-follow-tags", *args, env=env)

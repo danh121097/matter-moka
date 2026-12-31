@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org). See [GitHub Releases](https://github.com/danh121097/matter-moka/releases) for the latest changes and signed downloads.
 
+## [1.0.3] - 2026-12-31
+
+- 🚀perf(macOS): speed up cold launches and update DMG tooling (#8)
+
 ## [1.0.2] - 2026-12-31
 
 - 🚀perf(macOS): streamline message lists and fix sync races (#6)
@@ -33,3 +37,4 @@ Not there: calls, Boards, several servers at once, SSO, updating by itself.
 [1.0.1]: https://github.com/danh121097/matter-moka/releases/tag/v1.0.1
 [1.0.0]: https://github.com/danh121097/matter-moka/releases/tag/v1.0.0
 [1.0.2]: https://github.com/danh121097/matter-moka/releases/tag/v1.0.2
+[1.0.3]: https://github.com/danh121097/matter-moka/releases/tag/v1.0.3
